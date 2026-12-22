@@ -476,6 +476,14 @@ pub mod tests {
         assert_eq!(plain.fit(10 * GIB), Fit::Slow);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_shows_its_name_and_letter() {
+        assert_eq!(label(Path::new("D:\\"), "Games", false), "Games (D:)");
+        assert_eq!(label(Path::new("E:\\"), "", false), "Disk E:");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_disk_without_a_name_gets_one() {
         assert_eq!(

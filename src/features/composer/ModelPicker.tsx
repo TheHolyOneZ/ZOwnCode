@@ -1,10 +1,11 @@
-import { Brain, Check, ChevronDown, Eye, Search, Star, Wrench } from "lucide-react";
+import { ArrowUp, Brain, Check, ChevronDown, Eye, Search, Star, Wrench } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Meter, meterTone } from "@/components/ui/meter";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/cn";
 import { formatContext } from "@/lib/format";
 import { findModel, groupModels, priceLine } from "@/lib/models";
+import { behind, joined } from "@/lib/plan";
 import type { ModelInfo, ModelRef } from "@/lib/types";
 import { leftLine, percentLeft } from "@/lib/usage";
 import { useChats } from "@/stores/chats";
@@ -94,6 +95,7 @@ export function ModelPicker({
     }
   };
   let index = -1;
+  const old = behind(accounts);
 
   return (
     <Popover open={open} onOpenChange={toggle}>
@@ -242,6 +244,23 @@ export function ModelPicker({
                     className="flex h-8 w-full items-center rounded-[5px] px-2 text-left text-2xs text-iris hover:bg-glass-2"
                   >
                     {onlyOlder ? `Show ${hidden} older` : `Show ${hidden} more`}
+                  </button>
+                )}
+                {old?.status.newer && old.id === providerId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      openSettings("providers");
+                    }}
+                    className="flex w-full items-start gap-2.5 rounded-[5px] px-2 py-1.5 text-left text-2xs leading-relaxed text-fg-3 hover:bg-glass-2"
+                  >
+                    <ArrowUp className="mt-0.5 size-3.5 shrink-0 text-amber" />
+                    <span>
+                      {joined(old.status.newer.models)} need
+                      {old.status.newer.models.length > 1 ? "" : "s"} a newer Claude Code.{" "}
+                      <span className="text-iris">Update it in Settings</span>
+                    </span>
                   </button>
                 )}
               </div>

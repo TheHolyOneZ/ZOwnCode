@@ -49,6 +49,7 @@ interface PlanState {
   rename: (id: string, name: string) => Promise<void>;
   pin: (id: string) => Promise<PlanAccount>;
   rebind: (id: string) => Promise<PlanAccount>;
+  updateTool: () => Promise<PlanAccount[]>;
   setUsage: (id: string, usage: PlanUsage) => void;
 }
 
@@ -66,6 +67,7 @@ const put = (list: PlanAccount[], next: PlanAccount) =>
     : [...list, next];
 
 export const newAccountKey = (kind: PlanKind) => `new:${kind}`;
+export const UPDATING = "update";
 
 export const usePlan = create<PlanState>()((set, get) => ({
   accounts: [],
@@ -178,6 +180,18 @@ export const usePlan = create<PlanState>()((set, get) => ({
     set((s) => ({ accounts: put(s.accounts, account) }));
     await syncModels();
     return account;
+  },
+
+  updateTool: async () => {
+    set({ busy: UPDATING });
+    try {
+      const accounts = await ipc.planUpdateTool();
+      set({ accounts });
+      await syncModels();
+      return accounts;
+    } finally {
+      set({ busy: null });
+    }
   },
 
   setUsage: (id, usage) =>

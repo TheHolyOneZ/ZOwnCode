@@ -488,19 +488,69 @@ async fn sign_out(state: &AppState, kind: PlanKind, account: &Account) {
     }
 }
 
+fn listed_by_key(id: &str) -> String {
+    format!("models_listed_by:{id}")
+}
+
+async fn relist(state: &AppState, accounts: &[PlanAccount]) -> bool {
+    let mut changed = false;
+    for a in accounts {
+        let Some(version) = &a.status.version else {
+            continue;
+        };
+        if !a.status.connected || !a.status.signed_in || a.mismatch {
+            continue;
+        }
+        let key = listed_by_key(&a.id);
+        let by = state.db.get_setting::<String>(&key).ok().flatten();
+        if by.as_ref() == Some(version) {
+            continue;
+        }
+        match super::providers::reload_models(state, &a.id, false).await {
+            Ok(()) => {
+                changed = true;
+                let _ = state.db.set_setting(&key, version);
+            }
+            Err(e) => log::info!("model list of {} not refreshed: {}", a.id, e.message),
+        }
+    }
+    changed
+}
+
 #[tauri::command]
-pub async fn plan_accounts(state: St<'_>) -> AppResult<Vec<PlanAccount>> {
+pub async fn plan_accounts(app: AppHandle, state: St<'_>) -> AppResult<Vec<PlanAccount>> {
+    let accounts = all_accounts(&state).await;
+    let (state, seen) = (state.inner().clone(), accounts.clone());
+    tauri::async_runtime::spawn(async move {
+        if relist(&state, &seen).await {
+            emit(&app, AgentEvent::ModelsChanged {});
+        }
+    });
+    Ok(accounts)
+}
+
+#[tauri::command]
+pub async fn plan_update_tool(app: AppHandle, state: St<'_>) -> AppResult<Vec<PlanAccount>> {
+    let account = account_of(&state, PlanKind::ClaudeCode, claude_code::PROVIDER_ID);
+    claude_code::update(&account).await?;
+    let accounts = all_accounts(&state).await;
+    if relist(&state, &accounts).await {
+        emit(&app, AgentEvent::ModelsChanged {});
+    }
+    Ok(accounts)
+}
+
+async fn all_accounts(state: &AppState) -> Vec<PlanAccount> {
     let mut ids: Vec<(PlanKind, String)> = Vec::new();
     for kind in PlanKind::ALL {
         ids.push((kind, kind.primary().to_string()));
-        for row in rows_of(&state, kind) {
+        for row in rows_of(state, kind) {
             if row.id != kind.primary() {
                 ids.push((kind, row.id));
             }
         }
     }
-    let st: &AppState = &state;
-    Ok(futures_util::future::join_all(ids.iter().map(|(kind, id)| probe(st, *kind, id))).await)
+    futures_util::future::join_all(ids.iter().map(|(kind, id)| probe(state, *kind, id))).await
 }
 
 #[tauri::command]

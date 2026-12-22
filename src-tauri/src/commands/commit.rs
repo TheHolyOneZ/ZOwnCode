@@ -389,6 +389,12 @@ mod tests {
         (path.to_string_lossy().into_owned(), name.to_string())
     }
 
+    const ODD: &str = if cfg!(windows) {
+        "src/a [b].txt"
+    } else {
+        "src/a [b] *.txt"
+    };
+
     #[tokio::test]
     async fn commits_only_the_named_files() {
         let r = repo("commit").await;
@@ -400,7 +406,7 @@ mod tests {
 
         put(&r, "src/old.txt", "new\n");
         std::fs::remove_file(r.root.join("gone.txt")).unwrap();
-        let odd = put(&r, "src/a [b] *.txt", "odd name\n");
+        let odd = put(&r, ODD, "odd name\n");
         let log = put(&r, "x.log", "noise\n");
         let mine = put(&r, "mine.txt", "not part of it\n");
         r.git(&["add", "mine.txt"], None, QUICK).await.unwrap();
@@ -414,7 +420,7 @@ mod tests {
         assert!(
             r.described(&names)
                 .await
-                .contains("New file src/a [b] *.txt")
+                .contains(&format!("New file {ODD}"))
         );
         let done = r.commit(&names, "Second\n\nWith a body").await.unwrap();
         assert_eq!(done.files, 3);
@@ -435,7 +441,7 @@ mod tests {
             r.inside(&PathBuf::from(&mine.0)).as_deref(),
             Some("mine.txt")
         );
-        std::fs::remove_dir_all(&r.root).unwrap();
+        let _ = std::fs::remove_dir_all(&r.root);
     }
 
     #[test]

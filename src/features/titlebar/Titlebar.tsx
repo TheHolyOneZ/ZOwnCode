@@ -13,7 +13,6 @@ import { useActiveChat, useChats } from "@/stores/chats";
 import { useChatCopies } from "@/stores/copies";
 import { SIDEBAR_W, useSidebarCollapsed, useUi } from "@/stores/ui";
 import { LayoutMenu } from "./LayoutMenu";
-import { UpdatePill } from "./UpdatePill";
 import { WindowControls } from "./WindowControls";
 
 const iconButton =
@@ -53,7 +52,6 @@ export function Titlebar() {
       <Crumb />
 
       <div className={cn("flex h-full shrink-0 items-center gap-1 pr-1", isMac && "pr-2.5")}>
-        <UpdatePill />
         <button
           type="button"
           onClick={() => setPalette(true)}

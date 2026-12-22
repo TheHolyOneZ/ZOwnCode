@@ -126,7 +126,7 @@ fn refreshed_key(provider_id: &str) -> String {
     format!("models_refreshed:{provider_id}")
 }
 
-async fn reload_models(
+pub(super) async fn reload_models(
     state: &AppState,
     provider_id: &str,
     replace_with_none: bool,

@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, Copy, Loader2, LogIn, Pencil, Plus, RefreshCw } from "lucide-react";
+import { ArrowUp, Check, Copy, Loader2, LogIn, Pencil, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { copy } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { errorMessage } from "@/lib/ipc";
+import { behind, joined } from "@/lib/plan";
 import type { PlanAccount, PlanKind, PlanUsage } from "@/lib/types";
 import { percentLeft, resetLabel, windowName } from "@/lib/usage";
 import {
@@ -16,6 +17,7 @@ import {
   newAccountKey,
   PLAN_INFO,
   planName,
+  UPDATING,
   usageBlocked,
   usePlan,
 } from "@/stores/plan";
@@ -52,6 +54,7 @@ export function PlanSection({ kind }: { kind: PlanKind }) {
 
   return (
     <>
+      <ToolUpdate accounts={accounts} />
       {accounts.map((a) => (
         <AccountCard key={a.id} account={a} />
       ))}
@@ -84,6 +87,49 @@ export function PlanSection({ kind }: { kind: PlanKind }) {
           </button>
         ))}
     </>
+  );
+}
+
+function ToolUpdate({ accounts }: { accounts: PlanAccount[] }) {
+  const busy = usePlan((s) => s.busy === UPDATING);
+  const locked = usePlan((s) => s.busy !== null);
+  const [error, setError] = useState<string | null>(null);
+  const old = behind(accounts);
+  const newer = old?.status.newer;
+  if (!old || !newer) return null;
+
+  const update = async () => {
+    setError(null);
+    try {
+      const after = await usePlan.getState().updateTool();
+      const now = after.find((a) => a.id === old.id)?.status;
+      const still = now?.newer;
+      if (still) setError(`Updated to ${now.version}, which still lacks ${joined(still.models)}.`);
+      else toast.success(`Claude Code updated to ${now?.version}. The new models are in the list.`);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  return (
+    <div className={cn(ROW, "flex items-start gap-3.5 px-4 py-3.5")}>
+      <span className="grid size-7 shrink-0 place-items-center rounded-ctl bg-amber/12 text-amber">
+        <ArrowUp className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-ui font-medium text-fg">Newer Claude models are available</div>
+        <p className="mt-0.5 max-w-[56ch] text-2xs leading-relaxed text-fg-3" aria-live="polite">
+          {busy
+            ? "Updating Claude Code. This can take a few minutes."
+            : `${joined(newer.models)} need${newer.models.length > 1 ? "" : "s"} Claude Code ${newer.version} or newer. This computer has ${old.status.version}.`}
+        </p>
+        {error && <p className="mt-1.5 max-w-[64ch] text-2xs leading-relaxed text-rose">{error}</p>}
+      </div>
+      <Button variant="primary" size="sm" disabled={locked} onClick={update}>
+        {busy && <Loader2 className="animate-spin" />}
+        Update Claude Code
+      </Button>
+    </div>
   );
 }
 

@@ -19,7 +19,6 @@ import { useLocal } from "@/stores/local";
 import { useMedia } from "@/stores/media";
 import { usePlan } from "@/stores/plan";
 import { useResolvedTheme, useUi } from "@/stores/ui";
-import { startAutoUpdates } from "@/stores/update";
 import { useGlobalShortcuts } from "./shortcuts";
 
 const MemoriesView = lazyView(() => import("@/features/memories/MemoriesView"), "MemoriesView");
@@ -91,7 +90,6 @@ export function App() {
       .hydrate()
       .then(followDesktop)
       .catch((e) => console.error("hydrate failed", e));
-    void startAutoUpdates();
     void useLocal.getState().start();
     useMedia.getState().start();
     startLater();

@@ -73,8 +73,6 @@ import type {
   TerminalEvent,
   TerminalInfo,
   TreeEntry,
-  UpdateInfo,
-  UpdateProgress,
   UsageSlot,
   UserInput,
   Workflow,
@@ -128,6 +126,7 @@ export const ipc = {
   planAccount: (id: string) => invoke<PlanAccount>("plan_account", { id }),
   planUsage: (id: string) => invoke<PlanUsage | null>("plan_usage", { id }),
   planConnect: (id: string) => invoke<PlanAccount>("plan_connect", { id }),
+  planUpdateTool: () => invoke<PlanAccount[]>("plan_update_tool"),
   planAdd: (kind: PlanKind) => invoke<PlanAccount>("plan_add", { kind }),
   planFound: () => invoke<FoundLogin[]>("plan_found"),
   planAdopt: (kind: PlanKind, path: string, name?: string) =>
@@ -224,10 +223,6 @@ export const ipc = {
   createMemory: (input: MemoryInput) => invoke<Memory>("create_memory", { input }),
   updateMemory: (memory: Memory) => invoke<Memory>("update_memory", { memory }),
   deleteMemory: (id: string) => invoke<void>("delete_memory", { id }),
-  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
-  installUpdate: () => invoke<void>("install_update"),
-  getAutoUpdate: () => invoke<boolean>("get_auto_update"),
-  setAutoUpdate: (enabled: boolean) => invoke<void>("set_auto_update", { enabled }),
 
   desktopState: () => invoke<DesktopState>("desktop_state"),
   saveDesktopSettings: (settings: DesktopSettings) =>
@@ -375,6 +370,3 @@ export const onLocalJobs = (fn: (jobs: Job[]) => void): Promise<UnlistenFn> =>
 
 export const onPullProgress = (fn: (p: PullProgress) => void): Promise<UnlistenFn> =>
   listen<PullProgress>("ollama://pull", (e) => fn(e.payload));
-
-export const onUpdateProgress = (fn: (p: UpdateProgress) => void): Promise<UnlistenFn> =>
-  listen<UpdateProgress>("update://progress", (e) => fn(e.payload));

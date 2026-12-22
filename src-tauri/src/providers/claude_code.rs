@@ -38,6 +38,7 @@ const IDLE_TTL: Duration = Duration::from_secs(600);
 const MAX_IDLE: usize = 2;
 const SILENCE_LIMIT: Duration = Duration::from_secs(900);
 const TOOL_HANDOFF_LIMIT: Duration = Duration::from_secs(120);
+const UPDATE_LIMIT: Duration = Duration::from_secs(600);
 const HANDOFF_GRACE: Duration = Duration::from_millis(350);
 const HISTORY_BUDGET: usize = 400_000;
 const HISTORY_RESULT_CAP: usize = 2_000;
@@ -56,11 +57,13 @@ const NESTED_ENV: &[&str] = &[
     "CLAUDE_EFFORT",
 ];
 
-const MODELS: &[(&str, &str)] = &[
-    ("sonnet", "claude-sonnet-5-6"),
-    ("opus", "claude-opus-5-6"),
-    ("haiku", "claude-haiku-5-5"),
-    ("fable", "claude-fable-5-2"),
+type Version = [u32; 3];
+
+const MODELS: &[(&str, &str, Version)] = &[
+    ("opus", "claude-opus-5-6", [2, 1, 354]),
+    ("sonnet", "claude-sonnet-5-6", [2, 1, 354]),
+    ("fable", "claude-fable-5-2", [2, 1, 321]),
+    ("haiku", "claude-haiku-5-5", [2, 1, 293]),
 ];
 
 static WORKDIR: OnceLock<PathBuf> = OnceLock::new();
@@ -198,6 +201,29 @@ pub(crate) fn command(bin: &Path) -> Command {
     c
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NewerModels {
+    pub models: Vec<String>,
+    pub version: String,
+}
+
+fn newer_models(installed: &str) -> Option<NewerModels> {
+    let mut parts = installed.split(['.', '-', '+']).map(str::parse::<u32>);
+    let mut next = || parts.next()?.ok();
+    let have: Version = [next()?, next()?, next()?];
+    let unknown: Vec<_> = MODELS.iter().filter(|(.., since)| *since > have).collect();
+    let [a, b, c] = unknown.iter().map(|(.., since)| since).max()?;
+    Some(NewerModels {
+        models: unknown
+            .iter()
+            .map(|(_, id, _)| super::catalog::pretty_label(id).replace("Claude ", ""))
+            .collect(),
+        version: format!("{a}.{b}.{c}"),
+    })
+}
+
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -210,6 +236,9 @@ pub struct AccountStatus {
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<NewerModels>,
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -245,6 +274,61 @@ pub(crate) async fn capture(mut cmd: Command, args: &[&str]) -> Option<String> {
     })
 }
 
+async fn version(bin: &Path) -> Option<String> {
+    capture(command(bin), &["--version"])
+        .await?
+        .split_whitespace()
+        .next()
+        .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+        .map(str::to_owned)
+}
+
+fn last_words(text: &str) -> Option<String> {
+    static COLORS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
+    COLORS
+        .replace_all(text, "")
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .map(|l| l.chars().take(300).collect())
+}
+
+pub async fn update(account: &Account) -> AppResult<()> {
+    let bin = locate(&account.command)
+        .ok_or_else(|| AppError::provider("Claude Code isn't installed on this computer."))?;
+    let before = version(&bin).await;
+    shutdown();
+    let run = command(&bin)
+        .arg("update")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(UPDATE_LIMIT, run)
+        .await
+        .map_err(|_| {
+            AppError::provider(
+                "The update took too long. Run “claude update” in a terminal instead.",
+            )
+        })?
+        .map_err(|e| AppError::provider(format!("Couldn't start Claude Code: {e}")))?;
+    let bin = locate(&account.command).unwrap_or(bin);
+    let after = version(&bin).await;
+    if after.is_some() && after != before {
+        return Ok(());
+    }
+    let said = last_words(&String::from_utf8_lossy(&out.stderr))
+        .or_else(|| last_words(&String::from_utf8_lossy(&out.stdout)))
+        .map(|l| format!(" It said: {l}"))
+        .unwrap_or_default();
+    Err(AppError::provider(format!(
+        "Claude Code is still at {}.{said} You can also run “claude update” in a terminal.",
+        after.or(before).as_deref().unwrap_or("the old version"),
+    )))
+}
+
 pub async fn status(account: &Account) -> AccountStatus {
     let Some(bin) = locate(&account.command) else {
         return AccountStatus::default();
@@ -255,12 +339,11 @@ pub async fn status(account: &Account) -> AccountStatus {
         ..Default::default()
     };
     let (version, auth) = tokio::join!(
-        capture(command(&bin), &["--version"]),
+        version(&bin),
         capture(claude(&bin, account), &["auth", "status", "--json"])
     );
-    st.version = version
-        .and_then(|v| v.split_whitespace().next().map(str::to_owned))
-        .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()));
+    st.newer = version.as_deref().and_then(newer_models);
+    st.version = version;
     if let Some(v) = auth.and_then(|a| serde_json::from_str::<Value>(a.trim()).ok()) {
         let text = |k: &str| {
             v[k].as_str()
@@ -458,7 +541,7 @@ pub(crate) fn set_window(cmd: &mut Command, window: i64) {
 pub fn models() -> Vec<ModelInfo> {
     MODELS
         .iter()
-        .map(|(id, current)| ModelInfo {
+        .map(|(id, current, _)| ModelInfo {
             provider_id: PROVIDER_ID.into(),
             provider_kind: ProviderKind::ClaudeCode,
             model_id: (*id).into(),
@@ -2054,5 +2137,65 @@ mod tests {
         assert_eq!(messages_hash(&a), messages_hash(&b));
         b[1] = assistant("three");
         assert_ne!(messages_hash(&a), messages_hash(&b));
+    }
+
+    #[test]
+    fn an_old_version_names_what_it_lacks() {
+        let lacks = |v: &str| newer_models(v).map(|n| (n.models.join(", "), n.version));
+        assert_eq!(
+            lacks("2.1.290"),
+            Some((
+                "Opus 5.6, Sonnet 5.6, Fable 5.2, Haiku 5.5".into(),
+                "2.1.354".into()
+            ))
+        );
+        assert_eq!(
+            lacks("2.1.352"),
+            Some(("Opus 5.6, Sonnet 5.6".into(), "2.1.354".into()))
+        );
+        for fine in ["2.1.354", "2.1.356", "2.2.0", "3.0.0-beta.1", "unknown", ""] {
+            assert_eq!(lacks(fine), None, "{fine}");
+        }
+    }
+
+    #[test]
+    fn the_last_line_is_kept_without_colors() {
+        assert_eq!(
+            last_words("Checking\n\x1b[31mNo permission\x1b[0m\n\n").as_deref(),
+            Some("No permission")
+        );
+        assert_eq!(last_words("\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_update_counts_only_with_a_new_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("zown-update-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("claude");
+        let script = |on_update: &str| {
+            let next = dir.join("next");
+            let text = format!(
+                "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n--version) echo \"$(cat version) (Claude Code)\";;\nupdate) {on_update};;\nesac\n",
+                dir.display()
+            );
+            std::fs::write(&next, text).unwrap();
+            std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&next, &bin).unwrap();
+        };
+        std::fs::write(dir.join("version"), "2.1.290").unwrap();
+        let account = Account {
+            command: bin.to_string_lossy().into_owned(),
+            profile: None,
+        };
+        script("echo 'No write permission' >&2; exit 1");
+        let failed = update(&account).await.unwrap_err().message;
+        assert!(failed.contains("still at 2.1.290"), "{failed}");
+        assert!(failed.contains("No write permission"), "{failed}");
+        script("echo 2.1.356 > version");
+        update(&account).await.unwrap();
+        assert_eq!(version(&bin).await.as_deref(), Some("2.1.356"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

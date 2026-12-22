@@ -18,7 +18,6 @@ mod skills;
 mod state;
 mod terminals;
 mod tools;
-mod update;
 mod util;
 mod workflows;
 mod worktrees;
@@ -63,8 +62,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(update::Pending::default())
         .manage(commands::attach::Dropped::default())
         .manage(desktop::Desktop::default())
         .on_window_event(|window, event| match event {
@@ -124,6 +121,7 @@ pub fn run() {
             commands::plans::plan_account,
             commands::plans::plan_usage,
             commands::plans::plan_connect,
+            commands::plans::plan_update_tool,
             commands::plans::plan_add,
             commands::plans::plan_found,
             commands::plans::plan_adopt,
@@ -300,10 +298,6 @@ pub fn run() {
             commands::worktrees::undo_bring_changes,
             commands::worktrees::update_own_copy,
             commands::worktrees::project_news,
-            update::check_update,
-            update::install_update,
-            update::get_auto_update,
-            update::set_auto_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while running ZOwnCode")

@@ -443,7 +443,7 @@ mod tests {
 
     #[tokio::test]
     async fn runs_and_reports_exit_code() {
-        let p = plan(&roots(), &json!({"command": "echo hello && exit 3"})).unwrap();
+        let p = plan(&roots(), &json!({"command": "echo hello; exit 3"})).unwrap();
         let o = run(&p, &CancellationToken::new(), |_| {}).await.unwrap();
         assert!(o.output.contains("hello"));
         assert!(matches!(

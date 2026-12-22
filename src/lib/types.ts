@@ -141,8 +141,6 @@ export type { ToolCall } from "./ipc/gen/ToolCall";
 export type { ToolMeta } from "./ipc/gen/ToolMeta";
 export type { ToolStatus } from "./ipc/gen/ToolStatus";
 export type { TreeEntry } from "./ipc/gen/TreeEntry";
-export type { UpdateInfo } from "./ipc/gen/UpdateInfo";
-export type { UpdateProgress } from "./ipc/gen/UpdateProgress";
 export type { Usage } from "./ipc/gen/Usage";
 export type { UsageSlot } from "./ipc/gen/UsageSlot";
 export type { UsageWindow } from "./ipc/gen/UsageWindow";

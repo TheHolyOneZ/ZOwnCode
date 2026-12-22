@@ -57,17 +57,5 @@
     "windows": {
       "nsis": { "installMode": "currentUser" }
     }
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDExN0QwRDdFQjBBNTNGQkEKUldTNlA2V3dmZzE5RWVza1ZubTZkL0NxNjlPamJqckdmZ1VWZWZaYURGWVlCN0lDd24rTHlncEUK",
-      "endpoints": [
-        "https://github.com/TheHolyOneZ/ZOwnCode/releases/latest/download/latest.json"
-      ],
-      "requireSignedVersion": true,
-      "windows": {
-        "installMode": "passive"
-      }
-    }
   }
 }

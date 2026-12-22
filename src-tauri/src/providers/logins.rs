@@ -232,31 +232,35 @@ pub fn short_path(dir: &Path) -> String {
 mod tests {
     use super::*;
 
-    fn at(home: &str) -> PathBuf {
-        PathBuf::from(home)
+    const DRIVE: &str = if cfg!(windows) { "C:" } else { "" };
+
+    fn at(path: &str) -> PathBuf {
+        PathBuf::from(format!("{DRIVE}{path}"))
     }
 
     #[test]
     fn shortcuts_name_the_folders() {
         let home = at("/home/a");
-        let text = "alias claude1 'claude'\n\
+        let text = format!(
+            "alias claude1 'claude'\n\
             alias claude2 'env CLAUDE_CONFIG_DIR=$HOME/.claude-acc2 claude'\n\
             alias claude3='CLAUDE_CONFIG_DIR=~/.claude-acc3 claude'\n\
             # alias old='CLAUDE_CONFIG_DIR=~/.claude-old claude'\n\
-            work() {\n  CODEX_HOME=\"/srv/my codex\" codex \"$@\"\n}\n\
-            export CLAUDE_CONFIG_DIR=$XDG_CONFIG_HOME/claude\n";
-        let s = shortcuts(text, &home);
-        let seen: Vec<(&str, Option<&str>)> = s
+            work() {{\n  CODEX_HOME=\"{DRIVE}/srv/my codex\" codex \"$@\"\n}}\n\
+            export CLAUDE_CONFIG_DIR=$XDG_CONFIG_HOME/claude\n"
+        );
+        let s = shortcuts(&text, &home);
+        let seen: Vec<(PathBuf, Option<&str>)> = s
             .folders
             .iter()
-            .map(|l| (l.dir.to_str().unwrap(), l.name.as_deref()))
+            .map(|l| (l.dir.clone(), l.name.as_deref()))
             .collect();
         assert_eq!(
             seen,
             [
-                ("/home/a/.claude-acc2", Some("claude2")),
-                ("/home/a/.claude-acc3", Some("claude3")),
-                ("/srv/my codex", Some("work")),
+                (at("/home/a/.claude-acc2"), Some("claude2")),
+                (at("/home/a/.claude-acc3"), Some("claude3")),
+                (at("/srv/my codex"), Some("work")),
             ]
         );
         assert_eq!(s.folders[2].tool, Tool::Codex);

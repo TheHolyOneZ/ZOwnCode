@@ -220,6 +220,6 @@ jobs:
 
             macOS: one .dmg for both Apple silicon and Intel Macs, macOS 13 or newer. Open it and drag ZOwnCode to Applications. If Gatekeeper refuses it, allow it under System Settings, Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/ZOwnCode.app` once.
 
-            Linux: the .deb is for Debian, Ubuntu and Mint, the .rpm for Fedora and openSUSE, and the .AppImage runs on most other distributions after `chmod +x`.
+            Linux: the .deb is for Debian, Ubuntu and Mint, the .rpm for Fedora, and the .AppImage runs on openSUSE, Arch and most other distributions after `chmod +x`.
 
             SHA256SUMS.txt lists the checksum of every file.
