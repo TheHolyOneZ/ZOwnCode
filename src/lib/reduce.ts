@@ -1,0 +1,161 @@
+import { produce } from "immer";
+import type { AgentEvent, Chat, Message, Part } from "@/lib/types";
+
+export interface LiveState {
+  chats: Chat[];
+  messages: Record<string, Message[]>;
+  context: Record<string, number>;
+  errors: Record<string, string | undefined>;
+  partials?: Record<string, string>;
+  changes?: Record<string, number>;
+  notices?: Record<string, string | undefined>;
+}
+
+function lastMessage(state: LiveState, chatId: string, messageId: string): Message | undefined {
+  return state.messages[chatId]?.find((m) => m.id === messageId);
+}
+
+function closeThinking(parts: Part[], durationMs?: number) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    if (p.type === "thinking" && p.streaming) {
+      p.streaming = undefined;
+      if (durationMs !== undefined) p.durationMs = durationMs;
+      return;
+    }
+  }
+}
+
+const CLEARS_NOTICE = new Set<AgentEvent["type"]>([
+  "text_delta",
+  "thinking_delta",
+  "tool_started",
+  "run_started",
+  "run_finished",
+]);
+
+export function applyAgentEvent(state: LiveState, e: AgentEvent): LiveState {
+  return applyAgentEvents(state, [e]);
+}
+
+export function applyAgentEvents(state: LiveState, events: AgentEvent[]): LiveState {
+  return produce(state, (s) => {
+    for (const e of events) {
+      if (s.notices && "chatId" in e && e.chatId && CLEARS_NOTICE.has(e.type))
+        delete s.notices[e.chatId];
+      applyOne(s, e);
+    }
+  });
+}
+
+function applyOne(s: LiveState, e: AgentEvent) {
+  switch (e.type) {
+    case "run_started": {
+      const list = s.messages[e.chatId];
+      if (list) {
+        const at = list.findIndex((m) => m.id === e.userMessage.id);
+        if (at >= 0) list.splice(at);
+        list.push(e.userMessage);
+        if (e.assistantMessage) list.push(e.assistantMessage);
+      }
+      const i = s.chats.findIndex((c) => c.id === e.chatId);
+      if (i >= 0) {
+        const [chat] = s.chats.splice(i, 1);
+        chat.status = "running";
+        chat.updatedAt = Date.now();
+        s.chats.unshift(chat);
+      }
+      s.errors[e.chatId] = undefined;
+      break;
+    }
+    case "text_delta": {
+      const m = lastMessage(s, e.chatId, e.messageId);
+      if (!m) break;
+      closeThinking(m.parts);
+      const last = m.parts[m.parts.length - 1];
+      if (last?.type === "text") last.text += e.text;
+      else m.parts.push({ type: "text", text: e.text });
+      break;
+    }
+    case "thinking_delta": {
+      const m = lastMessage(s, e.chatId, e.messageId);
+      if (!m) break;
+      const last = m.parts[m.parts.length - 1];
+      if (last?.type === "thinking" && last.streaming) last.text += e.text;
+      else m.parts.push({ type: "thinking", text: e.text, streaming: true });
+      break;
+    }
+    case "thinking_done": {
+      const m = lastMessage(s, e.chatId, e.messageId);
+      if (m) closeThinking(m.parts, e.durationMs);
+      break;
+    }
+    case "tool_started": {
+      const m = lastMessage(s, e.chatId, e.messageId);
+      if (!m) break;
+      closeThinking(m.parts);
+      m.parts.push({ type: "tool", call: e.call });
+      break;
+    }
+    case "tool_updated": {
+      const m = lastMessage(s, e.chatId, e.messageId);
+      if (!m) break;
+      const part = m.parts.find((p) => p.type === "tool" && p.call.id === e.call.id);
+      if (part && part.type === "tool") {
+        const live = part.call.output;
+        part.call = { ...e.call, output: e.call.output ?? live };
+      } else m.parts.push({ type: "tool", call: e.call });
+      if (e.call.status !== "streaming" && s.partials) delete s.partials[e.call.id];
+      break;
+    }
+    case "tool_output_delta": {
+      const m = lastMessage(s, e.chatId, e.messageId);
+      const part = m?.parts.find((p) => p.type === "tool" && p.call.id === e.callId);
+      if (part && part.type === "tool") part.call.output = (part.call.output ?? "") + e.text;
+      break;
+    }
+    case "tool_input_delta": {
+      if (!s.partials) s.partials = {};
+      s.partials[e.callId] = (s.partials[e.callId] ?? "") + e.json;
+      break;
+    }
+    case "status_changed": {
+      const chat = s.chats.find((c) => c.id === e.chatId);
+      if (chat) chat.status = e.status;
+      break;
+    }
+    case "files_changed": {
+      if (!s.changes) s.changes = {};
+      s.changes[e.chatId] = (s.changes[e.chatId] ?? 0) + 1;
+      break;
+    }
+    case "message_saved": {
+      const list = s.messages[e.chatId];
+      if (!list) break;
+      const i = list.findIndex((m) => m.id === e.message.id);
+      if (i >= 0) list[i] = e.message;
+      else list.push(e.message);
+      break;
+    }
+    case "notice":
+      if (!s.notices) s.notices = {};
+      if (e.text) s.notices[e.chatId] = e.text;
+      else delete s.notices[e.chatId];
+      break;
+    case "usage":
+      s.context[e.chatId] = e.contextTokens;
+      break;
+    case "run_finished": {
+      const chat = s.chats.find((c) => c.id === e.chatId);
+      if (chat) chat.status = e.status === "error" ? "error" : "idle";
+      if (e.error) s.errors[e.chatId] = e.error;
+      break;
+    }
+    case "chat_updated": {
+      const i = s.chats.findIndex((c) => c.id === e.chat.id);
+      if (i >= 0) s.chats[i] = { ...e.chat, status: s.chats[i].status };
+      else s.chats.unshift(e.chat);
+      break;
+    }
+  }
+}

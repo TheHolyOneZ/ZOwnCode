@@ -1,0 +1,380 @@
+import { type Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AgentEvent,
+  AgentInfo,
+  AgentListing,
+  AgentPatch,
+  AppInfo,
+  ApprovalRule,
+  Attachment,
+  Backend,
+  Bootstrap,
+  ChangedFile,
+  Chat,
+  ChatTools,
+  CheckSettings,
+  CommitDone,
+  CommitRepo,
+  ContextReport,
+  Creation,
+  Decision,
+  DesktopSettings,
+  DesktopState,
+  DiffLine,
+  FoundLogin,
+  GoOn,
+  GoTo,
+  Job,
+  Kit,
+  LimitRules,
+  LocalOverview,
+  LocalPlaces,
+  McpAccess,
+  McpServer,
+  McpTool,
+  MediaHelper,
+  MediaOverview,
+  Memory,
+  MemoryInput,
+  Message,
+  ModelInfo,
+  ModelOverride,
+  ModelRef,
+  Moved,
+  NewAgent,
+  NewChat,
+  OllamaStatus,
+  OwnCommand,
+  OwnCopy,
+  Place,
+  PlanAccount,
+  PlanKind,
+  PlanUsage,
+  Project,
+  ProjectOverview,
+  ProviderInfo,
+  ProviderInput,
+  ProviderSpend,
+  PullProgress,
+  RewindPreview,
+  SearchEngine,
+  SearchHit,
+  SearchResult,
+  SearchSettings,
+  SearchState,
+  Skill,
+  SkillCandidate,
+  SkillDetail,
+  SkillSource,
+  StoreDetail,
+  StoreModel,
+  StoreSort,
+  TerminalEvent,
+  TerminalInfo,
+  TreeEntry,
+  UpdateInfo,
+  UpdateProgress,
+  UsageSlot,
+  UserInput,
+  Workflow,
+  WorkflowRun,
+} from "@/lib/types";
+import type { AppError } from "./gen/AppError";
+
+export function errorMessage(e: unknown): string {
+  if (e && typeof e === "object" && "message" in e) return String((e as AppError).message);
+  return String(e);
+}
+
+export const ipc = {
+  appInfo: () => invoke<AppInfo>("app_info"),
+  pickAttachments: () => invoke<Attachment[]>("pick_attachments"),
+  readDropped: (paths: string[]) => invoke<Attachment[]>("read_dropped", { paths }),
+  bootstrap: () => invoke<Bootstrap>("bootstrap"),
+  setDefaultModel: (model: ModelRef) => invoke<void>("set_default_model", { model }),
+
+  saveProvider: (input: ProviderInput) => invoke<ProviderInfo>("save_provider", { input }),
+  deleteProvider: (id: string) => invoke<void>("delete_provider", { id }),
+  refreshModels: (providerId: string) => invoke<ModelInfo[]>("refresh_models", { providerId }),
+  listModels: () => invoke<ModelInfo[]>("list_models"),
+  setModelFavorite: (providerId: string, modelId: string, favorite: boolean) =>
+    invoke<void>("set_model_favorite", { providerId, modelId, favorite }),
+  setModelOverride: (providerId: string, modelId: string, custom: ModelOverride | null) =>
+    invoke<ModelInfo[]>("set_model_override", { providerId, modelId, custom }),
+
+  agentCatalog: (refresh: boolean) => invoke<AgentListing[]>("agent_catalog", { refresh }),
+  listAgents: () => invoke<AgentInfo[]>("list_agents"),
+  addAgent: (input: NewAgent) => invoke<AgentInfo>("add_agent", { input }),
+  saveAgent: (providerId: string, patch: AgentPatch) =>
+    invoke<AgentInfo>("save_agent", { providerId, patch }),
+  checkAgent: (providerId: string) => invoke<AgentInfo>("check_agent", { providerId }),
+  updateAgent: (providerId: string) => invoke<AgentInfo>("update_agent", { providerId }),
+  agentSignIn: (providerId: string, methodId: string) =>
+    invoke<AgentInfo>("agent_sign_in", { providerId, methodId }),
+  agentCancelSignIn: () => invoke<void>("agent_cancel_sign_in"),
+  agentSignOut: (providerId: string) => invoke<AgentInfo>("agent_sign_out", { providerId }),
+  agentChoices: (providerId: string, chatId?: string) =>
+    invoke<Record<string, string>>("agent_choices", { providerId, chatId }),
+  chooseAgentOption: (providerId: string, optionId: string, value: string, chatId?: string) =>
+    invoke<Record<string, string>>("choose_agent_option", {
+      providerId,
+      chatId,
+      optionId,
+      value,
+    }),
+
+  planAccounts: () => invoke<PlanAccount[]>("plan_accounts"),
+  planAccount: (id: string) => invoke<PlanAccount>("plan_account", { id }),
+  planUsage: (id: string) => invoke<PlanUsage | null>("plan_usage", { id }),
+  planConnect: (id: string) => invoke<PlanAccount>("plan_connect", { id }),
+  planAdd: (kind: PlanKind) => invoke<PlanAccount>("plan_add", { kind }),
+  planFound: () => invoke<FoundLogin[]>("plan_found"),
+  planAdopt: (kind: PlanKind, path: string, name?: string) =>
+    invoke<PlanAccount>("plan_adopt", { kind, path, name }),
+  planLogin: (id: string) => invoke<PlanAccount>("plan_login", { id }),
+  planCancelLogin: () => invoke<void>("plan_cancel_login"),
+  planRemove: (id: string) => invoke<void>("plan_remove", { id }),
+  planRename: (id: string, name: string) => invoke<void>("plan_rename", { id, name }),
+  planPin: (id: string) => invoke<PlanAccount>("plan_pin", { id }),
+  planRebind: (id: string) => invoke<PlanAccount>("plan_rebind", { id }),
+  providerSpend: () => invoke<ProviderSpend[]>("provider_spend"),
+  usageSlots: (since: number) => invoke<UsageSlot[]>("usage_slots", { since }),
+
+  addProject: (path: string) => invoke<Project>("add_project", { path }),
+  updateProject: (project: Project) => invoke<Project>("update_project", { project }),
+  removeProjects: (ids: string[]) => invoke<string[]>("remove_projects", { ids }),
+  setProjectCover: (id: string, data: string | null) =>
+    invoke<Project>("set_project_cover", { id, data }),
+  getProjectCover: (id: string) => invoke<string | null>("get_project_cover", { id }),
+  pickImage: (title: string) => invoke<Attachment | null>("pick_image", { title }),
+  readProjectFile: (projectId: string, path: string, chatId?: string) =>
+    invoke<Attachment>("read_project_file", { projectId, path, chatId }),
+  revealPath: (projectId: string, path: string, chatId?: string) =>
+    invoke<void>("reveal_path", { projectId, path, chatId }),
+  projectOverview: (id: string) => invoke<ProjectOverview>("project_overview", { id }),
+
+  createChat: (input: NewChat) => invoke<Chat>("create_chat", { input }),
+  updateChat: (chat: Chat) => invoke<Chat>("update_chat", { chat }),
+  deleteChat: (id: string) => invoke<string[]>("delete_chat", { id }),
+  archiveChat: (id: string) => invoke<void>("archive_chat", { id }),
+  archiveChats: (ids: string[]) => invoke<void>("archive_chats", { ids }),
+  unarchiveChats: (ids: string[]) => invoke<void>("unarchive_chats", { ids }),
+  deleteChats: (ids: string[]) => invoke<string[]>("delete_chats", { ids }),
+  emptyChatIds: () => invoke<string[]>("empty_chat_ids"),
+  getMessages: (chatId: string) => invoke<Message[]>("get_messages", { chatId }),
+  sendMessage: (chatId: string, input: UserInput) =>
+    invoke<void>("send_message", { chatId, input }),
+  cancelRun: (chatId: string) => invoke<boolean>("cancel_run", { chatId }),
+  regenerate: (chatId: string) => invoke<void>("regenerate", { chatId }),
+  compactChat: (chatId: string, focus?: string) =>
+    invoke<boolean>("compact_chat", { chatId, focus }),
+  contextReport: (chatId?: string, draft?: NewChat) =>
+    invoke<ContextReport>("context_report", { chatId, draft }),
+  exportChat: (chatId: string, path: string) => invoke<void>("export_chat", { chatId, path }),
+  editMessage: (chatId: string, messageId: string, text: string) =>
+    invoke<void>("edit_message", { chatId, messageId, text }),
+  forkChat: (chatId: string, messageId: string) => invoke<Chat>("fork_chat", { chatId, messageId }),
+  rewindPreview: (chatId: string, messageId: string) =>
+    invoke<RewindPreview>("rewind_preview", { chatId, messageId }),
+  rewind: (chatId: string, messageId: string, files: boolean, messages: boolean) =>
+    invoke<number>("rewind", { chatId, messageId, files, messages }),
+  executePlan: (chatId: string, messageId: string, callId: string, steps: string[]) =>
+    invoke<void>("execute_plan", { chatId, messageId, callId, steps }),
+
+  listWorkflows: () => invoke<Workflow[]>("list_workflows"),
+  saveWorkflow: (workflow: Workflow) => invoke<Workflow>("save_workflow", { workflow }),
+  deleteWorkflow: (id: string) => invoke<Workflow[]>("delete_workflow", { id }),
+  listWorkflowRuns: () => invoke<WorkflowRun[]>("list_workflow_runs"),
+  startWorkflow: (chatId: string, workflowId: string, input: UserInput) =>
+    invoke<void>("start_workflow", { chatId, workflowId, input }),
+  continueWorkflow: (chatId: string, how: GoOn, model: ModelRef | null) =>
+    invoke<void>("continue_workflow", { chatId, how, model }),
+  dismissWorkflow: (chatId: string) => invoke<void>("dismiss_workflow", { chatId }),
+  findTestCommand: (projectIds: string[]) =>
+    invoke<string | null>("find_test_command", { projectIds }),
+
+  listChanges: (chatId: string) => invoke<ChangedFile[]>("list_changes", { chatId }),
+  commitState: (chatId: string) => invoke<CommitRepo[]>("commit_state", { chatId }),
+  commitMessage: (chatId: string, root: string) =>
+    invoke<string>("commit_message", { chatId, root }),
+  commitChanges: (chatId: string, root: string, message: string) =>
+    invoke<CommitDone>("commit_changes", { chatId, root, message }),
+  fileDiff: (chatId: string, path: string) => invoke<DiffLine[]>("file_diff", { chatId, path }),
+  revertFile: (chatId: string, path: string) => invoke<void>("revert_file", { chatId, path }),
+  revertAll: (chatId: string) => invoke<number>("revert_all", { chatId }),
+  resolveApproval: (callId: string, decision: Decision) =>
+    invoke<void>("resolve_approval", { callId, decision }),
+  searchFiles: (projectIds: string[], query: string, chatId?: string) =>
+    invoke<string[]>("search_files", { projectIds, query, chatId }),
+  listTree: (projectId: string, path: string, chatId?: string) =>
+    invoke<TreeEntry[]>("list_tree", { projectId, path, chatId }),
+
+  listOwnCopies: () => invoke<OwnCopy[]>("list_own_copies"),
+  ownCopyProblem: (projectIds: string[]) =>
+    invoke<string | null>("own_copy_problem", { projectIds }),
+  startOwnCopy: (chatId: string) => invoke<OwnCopy[]>("start_own_copy", { chatId }),
+  leaveOwnCopy: (chatId: string) => invoke<string[]>("leave_own_copy", { chatId }),
+  bringChanges: (chatId: string) => invoke<Moved>("bring_changes", { chatId }),
+  undoBringChanges: (chatId: string) => invoke<void>("undo_bring_changes", { chatId }),
+  updateOwnCopy: (chatId: string) => invoke<Moved>("update_own_copy", { chatId }),
+  projectNews: (chatId: string) => invoke<number>("project_news", { chatId }),
+
+  listMemories: () => invoke<Memory[]>("list_memories"),
+  createMemory: (input: MemoryInput) => invoke<Memory>("create_memory", { input }),
+  updateMemory: (memory: Memory) => invoke<Memory>("update_memory", { memory }),
+  deleteMemory: (id: string) => invoke<void>("delete_memory", { id }),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
+  getAutoUpdate: () => invoke<boolean>("get_auto_update"),
+  setAutoUpdate: (enabled: boolean) => invoke<void>("set_auto_update", { enabled }),
+
+  desktopState: () => invoke<DesktopState>("desktop_state"),
+  saveDesktopSettings: (settings: DesktopSettings) =>
+    invoke<DesktopState>("save_desktop_settings", { settings }),
+  setLater: (chats: number) => invoke<void>("set_later", { chats }),
+  setTerminalCommand: (on: boolean) => invoke<DesktopState>("set_terminal_command", { on }),
+  setFolderMenu: (on: boolean) => invoke<DesktopState>("set_folder_menu", { on }),
+  takeRequests: () => invoke<GoTo[]>("take_requests"),
+
+  helperModel: () => invoke<ModelRef | null>("helper_model"),
+  setHelperModel: (model: ModelRef | null) => invoke<void>("set_helper_model", { model }),
+  limitRules: () => invoke<LimitRules>("limit_rules"),
+  setLimitRules: (rules: LimitRules) => invoke<LimitRules>("set_limit_rules", { rules }),
+  standIn: (model: ModelRef) => invoke<ModelRef | null>("stand_in", { model }),
+  searchSettings: () => invoke<SearchState>("search_settings"),
+  saveSearchSettings: (settings: SearchSettings) =>
+    invoke<void>("save_search_settings", { settings }),
+  setSearchKey: (engine: SearchEngine, key: string | null) =>
+    invoke<void>("set_search_key", { engine, key }),
+  testSearch: (engine: SearchEngine, url: string) =>
+    invoke<SearchResult[]>("test_search", { engine, url }),
+  codeChecks: () => invoke<CheckSettings>("code_checks"),
+  setCodeChecks: (enabled: boolean) => invoke<void>("set_code_checks", { enabled }),
+  allowCodeChecks: (projectId: string, allow: boolean) =>
+    invoke<void>("allow_code_checks", { projectId, allow }),
+  getMemorySuggest: () => invoke<boolean>("get_memory_suggest"),
+  setMemorySuggest: (enabled: boolean) => invoke<void>("set_memory_suggest", { enabled }),
+
+  listApprovalRules: () => invoke<ApprovalRule[]>("list_approval_rules"),
+  deleteApprovalRule: (id: string) => invoke<void>("delete_approval_rule", { id }),
+  listArchivedChats: () => invoke<Chat[]>("list_archived_chats"),
+  unarchiveChat: (id: string) => invoke<Chat>("unarchive_chat", { id }),
+  dataDir: () => invoke<string>("data_dir"),
+  searchMessages: (query: string) => invoke<SearchHit[]>("search_messages", { query }),
+  openDataDir: () => invoke<void>("open_data_dir"),
+
+  listKits: () => invoke<Kit[]>("list_kits"),
+  saveKit: (kit: Kit) => invoke<Kit>("save_kit", { kit }),
+  deleteKit: (id: string) => invoke<void>("delete_kit", { id }),
+  projectKits: (projectId: string) => invoke<string[]>("project_kits", { projectId }),
+  setProjectKits: (projectId: string, kitIds: string[]) =>
+    invoke<void>("set_project_kits", { projectId, kitIds }),
+  chatTools: (chatId: string) => invoke<ChatTools>("chat_tools", { chatId }),
+  setChatTools: (chatId: string, tools: ChatTools) =>
+    invoke<void>("set_chat_tools", { chatId, tools }),
+  listMcpServers: () => invoke<McpServer[]>("list_mcp_servers"),
+  saveMcpServers: (servers: McpServer[]) => invoke<void>("save_mcp_servers", { servers }),
+  testMcpServer: (server: McpServer) => invoke<McpTool[]>("test_mcp_server", { server }),
+  mcpAccess: (id: string) => invoke<McpAccess>("mcp_access", { id }),
+  setMcpHeaders: (id: string, headers: Record<string, string>) =>
+    invoke<McpAccess>("set_mcp_headers", { id, headers }),
+  setMcpAppSecret: (id: string, secret: string) =>
+    invoke<void>("set_mcp_app_secret", { id, secret }),
+  mcpRedirectAddress: () => invoke<string>("mcp_redirect_address"),
+  signInMcpServer: (server: McpServer) => invoke<void>("sign_in_mcp_server", { server }),
+  cancelMcpSignIn: () => invoke<void>("cancel_mcp_sign_in"),
+  signOutMcpServer: (id: string) => invoke<McpAccess>("sign_out_mcp_server", { id }),
+  forgetMcpServer: (id: string) => invoke<void>("forget_mcp_server", { id }),
+
+  listTerminals: () => invoke<TerminalInfo[]>("list_terminals"),
+  openTerminal: (
+    chatId: string | undefined,
+    projectId: string | undefined,
+    cols: number,
+    rows: number,
+  ) => invoke<TerminalInfo>("open_terminal", { chatId, projectId, cols, rows }),
+  rerunTerminal: (id: string, cols: number, rows: number) =>
+    invoke<TerminalInfo>("rerun_terminal", { id, cols, rows }),
+  attachTerminal: (id: string, view: number, output: Channel<ArrayBuffer>) =>
+    invoke<number>("attach_terminal", { id, view, output }),
+  detachTerminal: (id: string, view: number, seen: number) =>
+    invoke<void>("detach_terminal", { id, view, seen }),
+  terminalSeen: (id: string, view: number, bytes: number) =>
+    invoke<void>("terminal_seen", { id, view, bytes }),
+  writeTerminal: (id: string, data: string) => invoke<void>("write_terminal", { id, data }),
+  resizeTerminal: (id: string, cols: number, rows: number) =>
+    invoke<void>("resize_terminal", { id, cols, rows }),
+  stopTerminal: (id: string) => invoke<void>("stop_terminal", { id }),
+  closeTerminal: (id: string) => invoke<void>("close_terminal", { id }),
+
+  ownCommands: (providerId: string, projectIds: string[]) =>
+    invoke<OwnCommand[]>("own_commands", { providerId, projectIds }),
+  listSkills: () => invoke<Skill[]>("list_skills"),
+  scanSkills: (source: SkillSource) => invoke<SkillCandidate[]>("scan_skills", { source }),
+  installSkills: (source: SkillSource, dirs: string[]) =>
+    invoke<Skill[]>("install_skills", { source, dirs }),
+  setSkillEnabled: (id: string, enabled: boolean) =>
+    invoke<void>("set_skill_enabled", { id, enabled }),
+  deleteSkill: (id: string) => invoke<void>("delete_skill", { id }),
+  readSkill: (id: string) => invoke<SkillDetail>("read_skill", { id }),
+
+  ollamaStatus: () => invoke<OllamaStatus>("ollama_status"),
+  ollamaStart: () => invoke<boolean>("ollama_start"),
+  ollamaPull: (model: string) => invoke<void>("ollama_pull", { model }),
+  ollamaDelete: (model: string) => invoke<void>("ollama_delete", { model }),
+
+  localOverview: () => invoke<LocalOverview>("local_overview"),
+  localPlaces: () => invoke<LocalPlaces>("local_places"),
+  localPickFolder: () => invoke<Place | null>("local_pick_folder"),
+  localInstall: (repo: string, variant: string, folder: string, eyes: boolean) =>
+    invoke<void>("local_install", { repo, variant, folder, eyes }),
+  localPause: (id: string) => invoke<void>("local_pause", { id }),
+  localResume: (id: string) => invoke<void>("local_resume", { id }),
+  localCancel: (id: string) => invoke<void>("local_cancel", { id }),
+  localRemove: (id: string) => invoke<LocalOverview>("local_remove", { id }),
+  localAddFile: () => invoke<LocalOverview | null>("local_add_file"),
+  localFind: (folder: string) => invoke<LocalOverview>("local_find", { folder }),
+  localUnload: () => invoke<LocalOverview>("local_unload"),
+  localBackend: (backend: Backend) => invoke<LocalOverview>("local_backend", { backend }),
+  localUpdateEngine: () => invoke<LocalOverview>("local_update_engine"),
+  localReveal: (id: string) => invoke<void>("local_reveal", { id }),
+  storeSearch: (query: string, sort: StoreSort, everyone: boolean) =>
+    invoke<StoreModel[]>("store_search", { query, sort, everyone }),
+  storeDetail: (id: string) => invoke<StoreDetail>("store_detail", { id }),
+  mediaOverview: () => invoke<MediaOverview>("media_overview"),
+  mediaInstall: (id: string, version: string, folder: string) =>
+    invoke<void>("media_install", { id, version, folder }),
+  mediaRemove: (id: string) => invoke<void>("media_remove", { id }),
+  mediaModelReveal: (id: string) => invoke<void>("media_model_reveal", { id }),
+  mediaRead: (file: string) => invoke<ArrayBuffer>("media_read", { file }),
+  mediaReveal: (file: string) => invoke<void>("media_reveal", { file }),
+  mediaOpen: (file: string) => invoke<void>("media_open", { file }),
+  mediaSave: (file: string) => invoke<string | null>("media_save", { file }),
+  mediaToProject: (chatId: string, file: string, projectId: string) =>
+    invoke<string>("media_to_project", { chatId, file, projectId }),
+  mediaWarmHelper: () => invoke<void>("media_warm_helper"),
+  mediaSkipHelper: (chatId: string) => invoke<void>("media_skip_helper", { chatId }),
+  mediaRecent: () => invoke<Creation[]>("media_recent"),
+  mediaSetHelper: (helper: MediaHelper) => invoke<void>("media_set_helper", { helper }),
+};
+
+export const onAgentEvent = (fn: (e: AgentEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentEvent>("agent://event", (e) => fn(e.payload));
+
+export const onDesktopRequest = (fn: () => void): Promise<UnlistenFn> => listen("desktop://go", fn);
+
+export const onDesktopChanged = (fn: () => void): Promise<UnlistenFn> =>
+  listen("desktop://changed", fn);
+
+export const onTerminalEvent = (fn: (e: TerminalEvent) => void): Promise<UnlistenFn> =>
+  listen<TerminalEvent>("terminal://event", (e) => fn(e.payload));
+
+export const onLocalJobs = (fn: (jobs: Job[]) => void): Promise<UnlistenFn> =>
+  listen<Job[]>("local://jobs", (e) => fn(e.payload));
+
+export const onPullProgress = (fn: (p: PullProgress) => void): Promise<UnlistenFn> =>
+  listen<PullProgress>("ollama://pull", (e) => fn(e.payload));
+
+export const onUpdateProgress = (fn: (p: UpdateProgress) => void): Promise<UnlistenFn> =>
+  listen<UpdateProgress>("update://progress", (e) => fn(e.payload));

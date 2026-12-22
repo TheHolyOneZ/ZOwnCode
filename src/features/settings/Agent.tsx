@@ -1,0 +1,211 @@
+import { Globe, ImageIcon, Plug, Search, SpellCheck, SquareTerminal, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { LIST, ROW } from "@/components/ui/page";
+import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
+import { ModelPicker } from "@/features/composer/ModelPicker";
+import { cn } from "@/lib/cn";
+import { errorMessage, ipc } from "@/lib/ipc";
+import { inTauri } from "@/lib/platform";
+import type { ApprovalMode, ApprovalRule, ModelInfo, ModelRef } from "@/lib/types";
+import { useChats } from "@/stores/chats";
+import { useChecks } from "@/stores/checks";
+import { useMemories } from "@/stores/memories";
+import { useUi } from "@/stores/ui";
+import { Group, Header, Row, Rows } from "./parts";
+
+export function Agent() {
+  const defaultApproval = useUi((s) => s.defaultApproval);
+  const setDefaultApproval = useUi((s) => s.setDefaultApproval);
+  const ownCopies = useUi((s) => s.ownCopies);
+  const setOwnCopies = (on: boolean) => {
+    useUi.getState().setOwnCopies(on);
+    useChats.getState().setDraft({ ownCopy: on });
+  };
+  const suggest = useMemories((s) => s.suggest);
+  const setSuggest = useMemories((s) => s.setSuggest);
+  const checks = useChecks((s) => s.settings);
+  const [rules, setRules] = useState<ApprovalRule[] | null>(null);
+
+  useEffect(() => {
+    void useChecks.getState().load();
+    if (!inTauri) {
+      setRules([]);
+      return;
+    }
+    ipc
+      .listApprovalRules()
+      .then(setRules)
+      .catch((e) => toast.error(errorMessage(e)));
+  }, []);
+
+  const remove = async (rule: ApprovalRule) => {
+    setRules((r) => r?.filter((x) => x.id !== rule.id) ?? null);
+    try {
+      await ipc.deleteApprovalRule(rule.id);
+      if (rule.tool === "check_code") void useChecks.getState().load();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const commands = rules?.filter((r) => r.tool === "run_command") ?? [];
+  const domains = rules?.filter((r) => r.tool === "web_fetch") ?? [];
+  const searches = rules?.filter((r) => r.tool === "web_search") ?? [];
+  const checked = rules?.filter((r) => r.tool === "check_code") ?? [];
+  const mcpTools = rules?.filter((r) => r.tool === "mcp") ?? [];
+  const pictures = rules?.filter((r) => r.tool === "create_image") ?? [];
+
+  return (
+    <>
+      <Header
+        title="Behavior"
+        sub="How much an agent may do on its own, and what it has standing permission for."
+      />
+      <Rows>
+        <Row
+          label="New chats start in"
+          hint="You can still change it per chat from the message box."
+        >
+          <Segmented<ApprovalMode>
+            value={defaultApproval}
+            onChange={setDefaultApproval}
+            options={[
+              { value: "ask", label: "Ask first" },
+              { value: "auto_edit", label: "Auto-edit" },
+              { value: "full_auto", label: "Full auto" },
+            ]}
+          />
+        </Row>
+        <Row
+          label="Give new chats their own copy"
+          hint="Each new chat works in a separate copy of the project, a Git worktree, and you bring its changes over when you like them. Only for projects in Git."
+        >
+          <Switch checked={ownCopies} onCheckedChange={setOwnCopies} />
+        </Row>
+        <Row
+          label="Suggest memories after chats"
+          hint="A quick pass after each chat proposes facts worth keeping. Costs one small extra request per chat."
+        >
+          <Switch checked={suggest} onCheckedChange={(v) => void setSuggest(v)} />
+        </Row>
+
+        <HelperModel />
+        <Row
+          label="Check edits for errors"
+          hint="After an edit, the agent gets the errors your language tools find in that file, like TypeScript, rust-analyzer or Pyright. Uses what is already installed and asks once per project."
+        >
+          <Switch
+            checked={checks?.enabled ?? true}
+            disabled={!checks}
+            onCheckedChange={(v) => void useChecks.getState().setEnabled(v)}
+          />
+        </Row>
+      </Rows>
+      <Group
+        title="Always allowed"
+        hint="Commands and websites you approved with “Always allow”. Dangerous commands still ask every time, and chained commands never match a rule."
+      >
+        {rules !== null && rules.length === 0 && <p className="text-ui text-fg-3">Nothing yet.</p>}
+        <RuleList title="Commands" icon={SquareTerminal} rules={commands} onRemove={remove} />
+        <RuleList title="Websites" icon={Globe} rules={domains} onRemove={remove} />
+        <RuleList title="Web search" icon={Search} rules={searches} onRemove={remove} />
+        <RuleList
+          title="Image and video models"
+          icon={ImageIcon}
+          rules={pictures}
+          onRemove={remove}
+        />
+        <RuleList title="Error checks" icon={SpellCheck} rules={checked} onRemove={remove} />
+        <RuleList title="Connected tools" icon={Plug} rules={mcpTools} onRemove={remove} />
+      </Group>
+    </>
+  );
+}
+
+const canHelp = (m: ModelInfo) =>
+  m.providerKind !== "acp" && m.caps.tools && m.contextWindow >= 32_000;
+
+function HelperModel() {
+  const [model, setModel] = useState<ModelRef | null>(null);
+  const usual = useChats((s) => s.defaultModel);
+
+  useEffect(() => {
+    if (!inTauri) return;
+    ipc
+      .helperModel()
+      .then(setModel)
+      .catch((e) => toast.error(errorMessage(e)));
+  }, []);
+
+  const choose = async (next: ModelRef | null) => {
+    const before = model;
+    setModel(next);
+    try {
+      await ipc.setHelperModel(next);
+    } catch (e) {
+      setModel(before);
+      toast.error(errorMessage(e));
+    }
+  };
+
+  return (
+    <Row
+      label="Helpers use"
+      hint="For broad questions the agent can send up to four helpers that read the project at the same time and report back. A cheaper model saves money here."
+    >
+      <div className="flex shrink-0 items-center gap-2">
+        {model && <ModelPicker value={model} only={canHelp} onChange={(m) => void choose(m)} />}
+        <Segmented<"same" | "own">
+          value={model ? "own" : "same"}
+          onChange={(v) => void choose(v === "same" ? null : (model ?? usual ?? null))}
+          options={[
+            { value: "same", label: "Same as the chat" },
+            { value: "own", label: "Another model" },
+          ]}
+        />
+      </div>
+    </Row>
+  );
+}
+
+function RuleList({
+  title,
+  icon: Icon,
+  rules,
+  onRemove,
+}: {
+  title: string;
+  icon: typeof Globe;
+  rules: ApprovalRule[];
+  onRemove: (r: ApprovalRule) => void;
+}) {
+  if (rules.length === 0) return null;
+  return (
+    <div>
+      <p className="mb-1.5 text-2xs text-fg-3">{title}</p>
+      <div className={LIST}>
+        {rules.map((r) => (
+          <div key={r.id} className={cn(ROW, "group flex h-9 items-center gap-2.5 pr-2 pl-4")}>
+            <Icon className="size-3.5 shrink-0 text-fg-4" strokeWidth={1.8} />
+            <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-fg">
+              {r.pattern}
+            </code>
+            <span className="shrink-0 text-2xs text-fg-4">
+              {r.projectName ? `in ${r.projectName}` : "everywhere"}
+            </span>
+            <button
+              type="button"
+              aria-label={`Stop allowing ${r.pattern}`}
+              onClick={() => onRemove(r)}
+              className="grid size-6 place-items-center rounded-[5px] text-fg-4 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-glass-2 hover:text-rose focus-visible:opacity-100"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

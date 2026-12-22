@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=Coding workspace
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}} %f
+Icon={{icon}}
+Categories={{categories}}
+Keywords=AI;agent;code;chat;Claude;GPT;Gemini;Ollama;
+StartupNotify=true
+StartupWMClass={{exec}}
+Terminal=false
+Actions=new-chat;
+{{#if mime_type}}
+MimeType={{mime_type}}
+{{/if}}
+
+[Desktop Action new-chat]
+Name=New chat
+Exec={{exec}} --new

@@ -1,0 +1,6 @@
+data: {"candidates":[{"content":{"parts":[{"text":"**Planning**\nRead the file first.","thought":true}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":200,"totalTokenCount":200},"modelVersion":"gemini-3-pro-preview"}
+
+data: {"candidates":[{"content":{"parts":[{"text":"Let me check."}],"role":"model"},"index":0}],"modelVersion":"gemini-3-pro-preview"}
+
+data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read_file","args":{"path":"src/main.rs"}},"thoughtSignature":"CiQB0e2Kb-signature"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":30,"thoughtsTokenCount":50,"cachedContentTokenCount":100,"totalTokenCount":280},"modelVersion":"gemini-3-pro-preview"}
+

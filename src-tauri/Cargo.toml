@@ -1,0 +1,90 @@
+[package]
+name = "zowncode"
+version = "0.1.0"
+description = "ZOwnCode desktop app"
+authors = ["TheHolyOneZ"]
+repository = "https://github.com/TheHolyOneZ/ZOwnCode"
+edition = "2024"
+
+[lib]
+name = "zowncode_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-dialog = "2.8.4"
+tauri-plugin-window-state = "2.5.0"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-clipboard-manager = "2.5.0"
+tauri-plugin-log = "2.10.1"
+log = "0.4.35"
+thiserror = "2.0.21"
+anyhow = "1.0.104"
+tokio = { version = "1.54.1", features = ["full"] }
+ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+
+url = "2"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+uuid = { version = "1.29.1", features = ["v4", "v7"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls", "http2", "charset"] }
+futures-util = "0.3.34"
+eventsource-stream = "0.2.3"
+tokio-util = "0.7.20"
+keyring = "4.2.0"
+serde_yaml_ng = "0.10.0"
+dunce = "1.0.5"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+ignore = "0.4.34"
+grep-regex = "0.1.14"
+grep-searcher = "0.1.17"
+globset = "0.4.21"
+similar = "3.2.1"
+nucleo-matcher = "0.3.1"
+regex = "1.13.1"
+sha2 = "0.11.1"
+flate2 = "1.1"
+png = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tar = "0.4.46"
+bzip2 = "0.6"
+zip = { version = "9.5.0", default-features = false, features = ["deflate"] }
+tauri-plugin-updater = "2.14.1"
+base64 = "0.23.1"
+portable-pty = "0.9.0"
+rmcp = { version = "3.16.0", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest", "auth"] }
+async-trait = "0.1.92"
+global-hotkey = "0.8"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+gdkwayland-sys = "0.18"
+tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
+zbus = "6"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+notify-rust = "4.19"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
