@@ -823,8 +823,8 @@ mod tests {
             rows: 24,
         };
         let t = Terminal::start("t2".into(), start).unwrap();
-        t.write(b"echo one\n").unwrap();
-        let one = regex::Regex::new("(?m)^one$").unwrap();
+        t.write(b"echo o''ne\n").unwrap();
+        let one = regex::Regex::new("one").unwrap();
         assert!(t.quiet(Duration::from_secs(5), Some(&one)).await);
 
         let view = |to: &Arc<AtomicU64>| {
