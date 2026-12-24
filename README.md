@@ -15,6 +15,7 @@ Linux, Windows and macOS. Free and open source.
 **[Homepage](https://zsync.eu/zowncode/)** ·
 [Install](#install) ·
 [Get started](#get-started) ·
+[Changelog](CHANGELOG.md) ·
 [Build it yourself](#build-it-from-source)
 
 <br>
