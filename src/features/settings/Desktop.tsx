@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Shortcut } from "@/components/ui/kbd";
-import { FIELD } from "@/components/ui/page";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { accelerator, acceleratorKeys } from "@/lib/accelerator";
-import { cn } from "@/lib/cn";
 import { isMac } from "@/lib/platform";
 import type { DesktopState, OnClose } from "@/lib/types";
 import { useDesktop } from "@/stores/desktop";
@@ -23,7 +21,7 @@ export function Desktop() {
 }
 
 function Options({ state }: { state: DesktopState }) {
-  const { settings, command, folderMenu, shells } = state;
+  const { settings, command, folderMenu } = state;
   const { save, setCommand, setFolderMenu } = useDesktop.getState();
   const noTray = settings.tray && !state.trayShown && !isMac;
   return (
@@ -86,7 +84,7 @@ function Options({ state }: { state: DesktopState }) {
         </Row>
       </Group>
 
-      <Group list title="Terminal and files">
+      <Group list title="Opening folders">
         <Row label="The zowncode command" hint={commandHint(state)}>
           {command.builtIn ? (
             <span className="text-ui text-fg-3">Installed</span>
@@ -101,23 +99,6 @@ function Options({ state }: { state: DesktopState }) {
               disabled={folderMenu.places.length === 0}
               onCheckedChange={(on) => void setFolderMenu(on)}
             />
-          </Row>
-        )}
-        {shells.length > 1 && (
-          <Row label="Shell for new terminals" hint="Agents always use the system's own shell.">
-            <select
-              aria-label="Shell for new terminals"
-              value={settings.terminalShell ?? ""}
-              onChange={(e) => void save({ terminalShell: e.target.value || undefined })}
-              className={cn(FIELD, "h-8 max-w-[190px]")}
-            >
-              <option value="">Default</option>
-              {shells.map((s) => (
-                <option key={s.path} value={s.path}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
           </Row>
         )}
       </Group>

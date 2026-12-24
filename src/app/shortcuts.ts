@@ -1,38 +1,59 @@
 import { useEffect } from "react";
 import { requestFind } from "@/features/chat/FindBar";
-import { LAYOUT_IDS } from "@/features/titlebar/LayoutMenu";
+import { PANELS, type PanelId, PRESETS } from "@/lib/arrange";
 import { useChats } from "@/stores/chats";
 import { focusComposer } from "@/stores/desktop";
+import { showFiles } from "@/stores/files";
 import { openStudio } from "@/stores/media";
-import { type RightTab, useUi } from "@/stores/ui";
+import { useUi } from "@/stores/ui";
 
-const TABS: RightTab[] = ["changes", "terminal", "files", "plan"];
-const IN_TERMINAL = new Set(["`", "j", "1", "2", "3", "4"]);
+const NUMBERS = PANELS.map((_, i) => String(i + 1));
+export const IN_TERMINAL = new Set(["`", "j", ...NUMBERS]);
+
+function openOrClose(id: PanelId) {
+  const ui = useUi.getState();
+  if (ui.view === "chat") return ui.togglePanel(id);
+  ui.setView("chat");
+  ui.showPanel(id);
+}
 
 export function useGlobalShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        const { bigPanel, view, settingsOpen, paletteOpen, setBigPanel } = useUi.getState();
+        const typing = (e.target as HTMLElement | null)?.closest?.(".xterm, [role=dialog]");
+        if (bigPanel && view === "chat" && !settingsOpen && !paletteOpen && !typing) {
+          e.preventDefault();
+          setBigPanel(null);
+        }
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (!mod || e.altKey) return;
       const key = e.key.toLowerCase();
       const shell = !e.metaKey && (e.target as HTMLElement | null)?.closest?.(".xterm");
       if (shell && !IN_TERMINAL.has(key)) return;
+      if (e.defaultPrevented && (e.target as HTMLElement | null)?.closest?.("[data-editor]"))
+        return;
       const ui = useUi.getState();
+      if (NUMBERS.includes(key)) {
+        e.preventDefault();
+        openOrClose(PANELS[Number(key) - 1]);
+        return;
+      }
       switch (key) {
-        case "1":
-        case "2":
-        case "3":
-        case "4": {
+        case "p":
+          if (e.shiftKey) return;
           e.preventDefault();
-          const tab = TABS[Number(key) - 1];
-          if (ui.view !== "chat") ui.setView("chat");
-          ui.setRightPanel(!(ui.rightPanelOpen && ui.rightTab === tab), tab);
+          if (ui.view !== "project" || ui.projectTab !== "files") showFiles();
+          setTimeout(() => window.dispatchEvent(new Event("zown:files")), 60);
           break;
-        }
         case "l":
           e.preventDefault();
           if (e.shiftKey) {
-            ui.setLayout(LAYOUT_IDS[(LAYOUT_IDS.indexOf(ui.layout) + 1) % LAYOUT_IDS.length]);
+            const ids = [...PRESETS, ...ui.ownLayouts].map((l) => l.id);
+            ui.setLayout(ids[(ids.indexOf(ui.layoutId) + 1) % ids.length]);
             break;
           }
           if (ui.view !== "chat") ui.setView("chat");
@@ -53,12 +74,11 @@ export function useGlobalShortcuts() {
           break;
         case "j":
           e.preventDefault();
-          ui.toggleRightPanel();
+          ui.toggleDocks();
           break;
         case "`":
           e.preventDefault();
-          if (ui.view !== "chat") ui.setView("chat");
-          ui.setRightPanel(!(ui.rightPanelOpen && ui.rightTab === "terminal"), "terminal");
+          openOrClose("terminal");
           break;
         case ",":
           e.preventDefault();

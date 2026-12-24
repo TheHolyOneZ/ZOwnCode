@@ -36,15 +36,17 @@ import { copy, copyText } from "@/lib/clipboard";
 import { turnOf } from "@/lib/clock";
 import { cn } from "@/lib/cn";
 import { basename, compactNumber, formatDuration, formatMoney, usageCost } from "@/lib/format";
+import { saysLimit } from "@/lib/limits";
 import { A_WORD, orderIn, sameMedia } from "@/lib/media";
 import { findModel } from "@/lib/models";
-import { hasWork } from "@/lib/parts";
+import { hasWork, isWake } from "@/lib/parts";
 import { freeAgain, resetTime } from "@/lib/resets";
 import { lastTodos } from "@/lib/todos";
 import type { Helper, MediaRequest, Message, Part, ToolCall } from "@/lib/types";
 import { changedIn } from "@/lib/work";
 import { useChats } from "@/stores/chats";
 import { useLater } from "@/stores/later";
+import { useLimits } from "@/stores/limits";
 import { useMediaModel } from "@/stores/media";
 import { usePlanAccount } from "@/stores/plan";
 import { useUi } from "@/stores/ui";
@@ -128,19 +130,20 @@ function LimitHelp({ message }: { message: string }) {
   const usage = usePlanAccount(ctx?.providerId ?? undefined)?.status.usage;
   const waits = useLater((s) => !!(ctx && s.at[ctx.chatId]));
   const free = freeAgain(usage);
-  if (!ctx?.last || ctx.live || !chat || !/usage limit|rate limit/i.test(message)) return null;
+  const rules = useLimits((s) => s.rules);
+  if (!ctx?.last || ctx.live || !chat || !saysLimit(message)) return null;
   const used =
     ctx.providerId && ctx.model ? { providerId: ctx.providerId, modelId: ctx.model } : chat.model;
   const others = alternatives(used, models, providers);
-  if (waits || (others.length === 0 && !free)) return null;
+  if (waits) return null;
   const go = async (providerId: string, modelId: string) => {
     if (pausedRun(chat.id)) {
       await useWorkflows.getState().goOn(chat.id, "continue", { providerId, modelId });
       return;
     }
-    const { patchChat, regenerate } = useChats.getState();
+    const { patchChat, resume } = useChats.getState();
     await patchChat(chat.id, { model: { providerId, modelId } });
-    await regenerate(chat.id);
+    await resume(chat.id);
   };
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-5.5">
@@ -167,14 +170,25 @@ function LimitHelp({ message }: { message: string }) {
           <span className="max-w-[160px] truncate font-normal text-fg-3">{provider.name}</span>
         </Button>
       ))}
+      <Button
+        size="xs"
+        className="text-fg-3"
+        onClick={() => useUi.getState().openSettings("limits")}
+      >
+        {rules.on ? "Nobody in your list could take over. Set it up" : "Switch by itself next time"}
+      </Button>
     </div>
   );
 }
+
+const workedBefore = (list: Message[] | undefined) =>
+  !!list?.slice(list.findLastIndex((m) => m.role === "user") + 1).some((m) => hasWork(m.parts));
 
 function RecoverHelp({ message }: { message: string }) {
   const ctx = useContext(MessageCtx);
   if (!ctx?.last || ctx.live) return null;
   const { regenerate, resume } = useChats.getState();
+  const worked = ctx.started || workedBefore(useChats.getState().messages[ctx.chatId]);
   const account = /API key|sign in|no credit/i.test(message);
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-5.5">
@@ -187,14 +201,16 @@ function RecoverHelp({ message }: { message: string }) {
           Open providers
         </Button>
       )}
-      {ctx.started && (
-        <Button variant="secondary" size="xs" onClick={() => void resume(ctx.chatId)}>
-          Continue
-        </Button>
-      )}
-      <Button variant="secondary" size="xs" onClick={() => void regenerate(ctx.chatId)}>
-        Try again
+      <Button variant="secondary" size="xs" onClick={() => void resume(ctx.chatId)}>
+        {worked ? "Continue" : "Try again"}
       </Button>
+      {worked && (
+        <Tip label="Deletes this reply and answers your message again">
+          <Button size="xs" className="text-fg-3" onClick={() => void regenerate(ctx.chatId)}>
+            Start over
+          </Button>
+        </Tip>
+      )}
     </div>
   );
 }
@@ -546,7 +562,7 @@ function Edited({ parts }: { parts: Part[] }) {
   return (
     <button
       type="button"
-      onClick={() => useUi.getState().setRightPanel(true, "changes")}
+      onClick={() => useUi.getState().showPanel("changes")}
       className="flex h-[30px] items-center gap-2 rounded-ctl bg-glass pr-2.5 pl-2 text-ui text-fg-2 transition-colors hover:bg-glass-2 hover:text-fg"
     >
       <GitCompareArrows className="size-3.5 text-fg-4" strokeWidth={1.8} />
@@ -684,6 +700,7 @@ function useTail(total: number, scroller: RefObject<HTMLElement | null>, all: bo
 
 function gap(m: Message, before?: Message): string {
   if (!before) return "";
+  if (isWake(m)) return "pt-3.5";
   if (m.role === "user" && !stepOf(m)) return "pt-10";
   if (stepOf(m)) return stepOf(before) ? "pt-4" : "pt-6";
   return stepOf(before) ? "pt-1" : "pt-3.5";
@@ -723,6 +740,10 @@ export function MessageList({
                 model={shown[i + 1]?.model}
                 provider={shown[i + 1]?.providerId}
               />
+            ) : isWake(m) ? (
+              m.parts.map(
+                (p) => p.type === "tool" && <ToolCallView key={p.call.id} call={p.call} />,
+              )
             ) : m.role === "user" ? (
               <UserMessage message={m} busy={live} />
             ) : (

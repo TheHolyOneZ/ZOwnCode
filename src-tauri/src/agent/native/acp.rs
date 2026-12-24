@@ -43,6 +43,7 @@ struct Run<'a, 'n> {
     roots: Roots,
     tag: String,
     live: Live,
+    paused: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -385,6 +386,7 @@ pub(super) async fn run(
         },
         tag: upto.chars().rev().take(10).collect(),
         live: Live::default(),
+        paused: false,
     };
     for early in std::mem::take(&mut inbox.early) {
         if let Incoming::Update(u) = early {
@@ -396,6 +398,18 @@ pub(super) async fn run(
     while let Some(blocks) = next.take() {
         result = run.turn(b, &mut inbox, blocks).await;
         run.finish_open_files(b);
+        run.n.show_last_changes(b).await;
+        let chat = run.n.chat.id.clone();
+        if std::mem::take(&mut run.paused) && result.is_ok() {
+            let waiting = run.n.state.inbox.take(&chat);
+            let asked: Vec<Message> = waiting.iter().map(|w| w.message.clone()).collect();
+            if !asked.is_empty() {
+                super::super::step_in(run.n.state, run.n.app, b, waiting);
+                run.n.remember(&run.session, &b.msg.id);
+                next = Some(message_blocks(run.n, &conn, &asked, None));
+                continue;
+            }
+        }
         if result.is_ok()
             && let Some(note) = run.live.note.take()
         {
@@ -537,6 +551,7 @@ impl Run<'_, '_> {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut deadline: Option<tokio::time::Instant> = None;
+        let done_before = self.live.done.len();
         let result = loop {
             let limit = deadline.unwrap_or_else(tokio::time::Instant::now);
             tokio::select! {
@@ -561,7 +576,17 @@ impl Run<'_, '_> {
                 r = &mut reply => break r,
                 _ = tick.tick() => {
                     self.show_output(b);
+                    self.n.show_ready_changes(b);
                     super::super::checkpoint(self.n.state, b);
+                    if !self.paused
+                        && deadline.is_none()
+                        && self.live.done.len() > done_before
+                        && self.idle()
+                        && self.n.state.inbox.waits(&self.n.chat.id)
+                    {
+                        self.paused = true;
+                        conn.notify("session/cancel", json!({ "sessionId": self.session }));
+                    }
                 }
             }
         };
@@ -584,6 +609,13 @@ impl Run<'_, '_> {
             _ => {}
         }
         Ok(())
+    }
+
+    fn idle(&self) -> bool {
+        self.live
+            .calls
+            .keys()
+            .all(|id| self.live.done.contains(id) || self.live.denied.contains(id))
     }
 
     fn close_calls(&mut self, b: &mut MessageBuilder) {

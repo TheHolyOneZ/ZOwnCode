@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -40,6 +40,7 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(900);
 const TOOL_HANDOFF_LIMIT: Duration = Duration::from_secs(120);
 const UPDATE_LIMIT: Duration = Duration::from_secs(600);
 const HANDOFF_GRACE: Duration = Duration::from_millis(350);
+const ARRIVAL_LIMIT: Duration = Duration::from_millis(1500);
 const HISTORY_BUDGET: usize = 400_000;
 const HISTORY_RESULT_CAP: usize = 2_000;
 pub(crate) const RESULT_CHARS: usize = 400_000;
@@ -985,6 +986,7 @@ struct Session {
     seen_hash: [u8; 32],
     phase: Phase,
     delivered: HashSet<String>,
+    held: VecDeque<Value>,
     last_used: Instant,
 }
 
@@ -1235,8 +1237,27 @@ fn opening_blocks(messages: &[WireMessage]) -> Vec<Value> {
     blocks
 }
 
+pub(crate) fn said_between(messages: &[WireMessage]) -> Option<&WireMessage> {
+    let last = messages.last()?;
+    let speaks = last.role == WireRole::User
+        && last
+            .parts
+            .iter()
+            .all(|p| matches!(p, WirePart::Text(_) | WirePart::Image { .. }));
+    (speaks && !last.parts.is_empty()).then_some(last)
+}
+
 pub(crate) fn user_line(blocks: Vec<Value>) -> String {
     json!({ "type": "user", "message": { "role": "user", "content": blocks } }).to_string()
+}
+
+pub(crate) fn user_line_as(id: &str, blocks: Vec<Value>) -> String {
+    json!({
+        "type": "user",
+        "uuid": id,
+        "message": { "role": "user", "content": blocks }
+    })
+    .to_string()
 }
 
 pub(crate) fn write_private(path: &Path, content: &str) -> AppResult<()> {
@@ -1409,8 +1430,31 @@ impl Session {
             seen_hash: [0; 32],
             phase: Phase::Idle,
             delivered: HashSet::new(),
+            held: VecDeque::new(),
             last_used: Instant::now(),
         })
+    }
+
+    async fn say_between(&mut self, blocks: Vec<Value>) -> AppResult<()> {
+        let id = crate::util::new_id();
+        let line = user_line_as(&id, blocks);
+        let sent = async {
+            self.stdin.write_all(line.as_bytes()).await?;
+            self.stdin.write_all(b"\n").await?;
+            self.stdin.flush().await
+        };
+        sent.await.map_err(|_| self.exit_error())?;
+        let arrived = async {
+            while let Some(v) = self.events.recv().await {
+                let known = v["type"] == "command_lifecycle" && v["command_uuid"] == id.as_str();
+                self.held.push_back(v);
+                if known {
+                    break;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(ARRIVAL_LIMIT, arrived).await;
+        Ok(())
     }
 
     async fn say(&mut self, blocks: Vec<Value>) -> AppResult<()> {
@@ -1597,6 +1641,7 @@ async fn pump(s: &mut Session, tx: &EventTx) -> AppResult<()> {
                 }
                 continue;
             }
+            v = std::future::ready(s.held.pop_front()), if !s.held.is_empty() => Ok(v),
             ev = tokio::time::timeout(wait, s.events.recv()) => ev,
         };
         let v = match ev {
@@ -1852,6 +1897,9 @@ pub async fn stream(cfg: &ProviderConfig, req: &ChatRequest, tx: EventTx) -> App
                 let last = req.messages.last().map(content_blocks).unwrap_or_default();
                 s.say(last).await?;
             } else if let Some(bridge) = s.bridge.clone() {
+                if let Some(m) = said_between(&req.messages) {
+                    s.say_between(content_blocks(m)).await?;
+                }
                 for (id, content, is_error) in results {
                     s.delivered.insert(id.clone());
                     bridge.resolve(&id, content, is_error);

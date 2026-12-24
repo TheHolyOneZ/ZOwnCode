@@ -129,6 +129,7 @@ pub struct Terminal {
     read_to: AtomicU64,
     shown_to: AtomicU64,
     told: AtomicBool,
+    quiet: AtomicBool,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -314,6 +315,7 @@ impl Terminal {
             read_to: AtomicU64::new(0),
             shown_to: AtomicU64::new(0),
             told: AtomicBool::new(false),
+            quiet: AtomicBool::new(false),
         });
 
         std::thread::spawn(move || {
@@ -527,6 +529,23 @@ impl Terminal {
         format!("… [earlier output left out]\n{}", &text[at..])
     }
 
+    pub async fn ended(&self) {
+        let mut exit = self.exit.subscribe();
+        let _ = exit.wait_for(Option::is_some).await;
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn hush(&self) {
+        self.quiet.store(true, Ordering::Relaxed);
+    }
+
+    pub fn has_news(&self) -> bool {
+        !self.told.load(Ordering::Relaxed) && !self.quiet.load(Ordering::Relaxed)
+    }
+
     pub fn state(&self) -> String {
         match self.exit() {
             None => "running".into(),
@@ -671,6 +690,7 @@ impl Terminals {
             all.iter().position(|t| t.id == id).map(|at| all.remove(at))
         };
         if let Some(t) = gone {
+            t.hush();
             t.stop();
             held(&t.views).clear();
             announce(app, TerminalEvent::Closed { id: id.to_string() });

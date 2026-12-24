@@ -303,6 +303,7 @@ pub fn meta(plan: &CommandPlan, exit_code: Option<i32>) -> ToolMeta {
         exit_code,
         changed: None,
         terminal: None,
+        files: None,
     }
 }
 

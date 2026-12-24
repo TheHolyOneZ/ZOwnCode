@@ -484,6 +484,7 @@ mod tests {
             exit_code: None,
             changed: None,
             terminal: None,
+            files: None,
         }))
     }
 

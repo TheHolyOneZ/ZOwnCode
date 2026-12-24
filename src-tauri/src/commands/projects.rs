@@ -155,19 +155,6 @@ fn resolve(
 }
 
 #[tauri::command]
-pub async fn read_project_file(
-    state: St<'_>,
-    project_id: String,
-    path: String,
-    chat_id: Option<String>,
-) -> AppResult<Attachment> {
-    let abs = resolve(&state, chat_id.as_deref(), &project_id, &path)?;
-    tauri::async_runtime::spawn_blocking(move || attach::load(&abs))
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))
-}
-
-#[tauri::command]
 pub fn reveal_path(
     app: AppHandle,
     state: St<'_>,

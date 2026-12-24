@@ -1,18 +1,43 @@
 import { toast } from "sonner";
 import { create } from "zustand";
 import { errorMessage, ipc, onTerminalEvent } from "@/lib/ipc";
+import { nameOf } from "@/lib/paths";
 import { inTauri } from "@/lib/platform";
 import type { TerminalEvent, TerminalInfo } from "@/lib/types";
 import { useUi } from "./ui";
 
+type Told = "titles" | "folders" | "names";
+
+export interface Cells {
+  cols: number;
+  rows: number;
+}
+
+export interface OpenAt {
+  shell?: string;
+  beside?: string;
+}
+
 interface TerminalsState {
   list: TerminalInfo[];
   shown: Record<string, string>;
+  groups: string[][];
+  titles: Record<string, string>;
+  folders: Record<string, string>;
+  names: Record<string, string>;
+  shares: Record<string, number>;
+  share: (one: string, two: string, ratio: number) => void;
   start: () => Promise<void>;
-  open: (chatId: string | undefined, projectId: string | undefined) => Promise<void>;
+  open: (
+    chatId: string | undefined,
+    projectId: string | undefined,
+    cells: Cells,
+    at?: OpenAt,
+  ) => Promise<void>;
   show: (terminal: TerminalInfo) => void;
   reveal: (id: string) => void;
-  rerun: (id: string) => Promise<void>;
+  tell: (what: Told, id: string, value: string) => void;
+  rerun: (id: string, cells: Cells) => Promise<void>;
   stop: (id: string) => void;
   close: (id: string) => void;
 }
@@ -28,6 +53,11 @@ let started = false;
 export const useTerminals = create<TerminalsState>()((set, get) => ({
   list: [],
   shown: {},
+  groups: [],
+  titles: {},
+  folders: {},
+  names: {},
+  shares: {},
 
   start: async () => {
     if (started || !inTauri) return;
@@ -39,14 +69,27 @@ export const useTerminals = create<TerminalsState>()((set, get) => ({
     }));
   },
 
-  open: async (chatId, projectId) => {
+  open: async (chatId, projectId, cells, { shell, beside } = {}) => {
     try {
-      const t = await ipc.openTerminal(chatId, projectId, 80, 24);
+      const cwd = beside
+        ? (get().folders[beside] ?? get().list.find((t) => t.id === beside)?.cwd)
+        : undefined;
+      const t = await ipc.openTerminal({ chatId, projectId, cwd, shell, ...cells });
+      if (beside) set((s) => ({ groups: joined(s.groups, beside, t.id) }));
       get().show(t);
     } catch (e) {
       fail(e);
     }
   },
+
+  share: (one, two, ratio) =>
+    set((s) => {
+      const sum = (s.shares[one] ?? 1) + (s.shares[two] ?? 1);
+      return { shares: { ...s.shares, [one]: sum * ratio, [two]: sum * (1 - ratio) } };
+    }),
+
+  tell: (what, id, value) =>
+    set((s) => (s[what][id] === value ? {} : { [what]: { ...s[what], [id]: value } })),
 
   show: (t) =>
     set((s) => ({
@@ -61,12 +104,16 @@ export const useTerminals = create<TerminalsState>()((set, get) => ({
       return;
     }
     get().show(t);
-    useUi.getState().setRightPanel(true, "terminal");
+    useUi.getState().showPanel("terminal");
   },
 
-  rerun: async (id) => {
+  rerun: async (id, { cols, rows }) => {
+    const { groups, names } = get();
     try {
-      get().show(await ipc.rerunTerminal(id, 80, 24));
+      const next = await ipc.rerunTerminal(id, cols, rows);
+      if (names[id]) get().tell("names", next.id, names[id]);
+      set({ groups: groups.map((g) => g.map((x) => (x === id ? next.id : x))) });
+      get().show(next);
     } catch (e) {
       fail(e);
     }
@@ -76,13 +123,62 @@ export const useTerminals = create<TerminalsState>()((set, get) => ({
   close: (id) => void ipc.closeTerminal(id).catch(fail),
 }));
 
-export function applyTerminalEvent(
-  s: Pick<TerminalsState, "list" | "shown">,
-  e: TerminalEvent,
-): Pick<TerminalsState, "list" | "shown"> {
+export const MAX_SPLIT = 4;
+
+export function joined(groups: string[][], beside: string, id: string): string[][] {
+  const at = groups.findIndex((g) => g.includes(beside));
+  if (at < 0) return [...groups, [beside, id]];
+  return groups.map((g, i) => {
+    if (i !== at) return g;
+    const next = [...g];
+    next.splice(g.indexOf(beside) + 1, 0, id);
+    return next;
+  });
+}
+
+export const groupOf = (groups: string[][], id: string): string[] =>
+  groups.find((g) => g.includes(id)) ?? [id];
+
+export function nameOfTerminal(
+  s: Pick<TerminalsState, "titles" | "names">,
+  t: TerminalInfo,
+): string {
+  if (s.names[t.id]) return s.names[t.id];
+  if (t.command) return t.title;
+  return shortTitle(s.titles[t.id] ?? "") || t.title;
+}
+
+export function shortTitle(title: string): string {
+  const own = title.trim().replace(/ [-–—] (fish|bash|zsh|sh|pwsh|nu)$/, "");
+  return /^(~|\/|[A-Za-z]:\\)\S*$/.test(own) ? nameOf(own) : own;
+}
+
+const drop = (map: Record<string, string>, id: string) => {
+  if (!(id in map)) return map;
+  const { [id]: _, ...rest } = map;
+  return rest;
+};
+
+type Live = Pick<TerminalsState, "list" | "shown"> &
+  Partial<Pick<TerminalsState, "groups" | "titles" | "folders" | "names">>;
+
+export function applyTerminalEvent(s: Live, e: TerminalEvent): Live {
   if (e.type === "closed") {
-    const shown = Object.fromEntries(Object.entries(s.shown).filter(([, id]) => id !== e.id));
-    return { list: s.list.filter((t) => t.id !== e.id), shown };
+    const { groups = [], titles = {}, folders = {}, names = {} } = s;
+    const next = groups.find((g) => g.includes(e.id))?.find((x) => x !== e.id);
+    const shown = Object.fromEntries(
+      Object.entries(s.shown).flatMap(([k, id]) =>
+        id !== e.id ? [[k, id]] : next ? [[k, next]] : [],
+      ),
+    );
+    return {
+      list: s.list.filter((t) => t.id !== e.id),
+      shown,
+      groups: groups.map((g) => g.filter((x) => x !== e.id)).filter((g) => g.length > 1),
+      titles: drop(titles, e.id),
+      folders: drop(folders, e.id),
+      names: drop(names, e.id),
+    };
   }
   const known = s.list.some((t) => t.id === e.terminal.id);
   return {

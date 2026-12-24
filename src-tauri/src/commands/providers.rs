@@ -88,6 +88,7 @@ pub fn save_provider(state: St<'_>, input: ProviderInput) -> AppResult<ProviderI
         Some(key) => state.secrets.set(&id, key)?,
         None => {}
     }
+    crate::agent::failover::rested(&id);
     provider_infos(&state)?
         .into_iter()
         .find(|p| p.id == id)

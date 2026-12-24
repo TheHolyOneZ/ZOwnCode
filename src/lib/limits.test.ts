@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { chainFrom, hasTwins, NO_RULES, nextEntry, paysPerUse, sameService } from "./limits";
+import {
+  chainFrom,
+  gapIn,
+  hasTwins,
+  NO_RULES,
+  nextEntry,
+  paysPerUse,
+  sameService,
+  saysLimit,
+} from "./limits";
 import type { LimitRules, ModelInfo, ProviderInfo, ProviderKind } from "./types";
 
 const provider = (id: string, kind: ProviderKind, baseUrl = ""): ProviderInfo => ({
@@ -33,6 +42,8 @@ describe("who carries on", () => {
     expect(ids(0, rules())).toEqual(["gpt", "own"]);
     expect(ids(0, rules({ sameService: "first" }))).toEqual(["c2", "gpt", "own"]);
     expect(ids(0, rules({ sameService: "last" }))).toEqual(["gpt", "own", "c2"]);
+    expect(ids(0, rules({ sameService: "listed" }))).toEqual(["c2", "gpt", "own"]);
+    expect(ids(2, rules({ sameService: "listed" }))).toEqual(["c1", "c2", "own"]);
     expect(ids(2, rules())).toEqual(["c1", "own"]);
     expect(ids(2, rules({ sameService: "last" }))).toEqual(["c1", "c2", "own"]);
   });
@@ -40,6 +51,34 @@ describe("who carries on", () => {
   it("offers another model of the same account only when one is chosen", () => {
     const order = [{ providerId: "c1", modelId: "haiku" }, { providerId: "gpt" }];
     expect(ids(0, rules({ order }))).toEqual(["c1", "gpt"]);
+  });
+
+  it("notices when nobody can take over and knows the way out", () => {
+    const order = [{ providerId: "c1" }];
+    expect(gapIn(rules({ on: false, order }), providers)).toBeNull();
+    expect(gapIn(rules(), providers)).toBeNull();
+    const gap = gapIn(rules({ order }), providers);
+    expect(gap?.stuck.map((p) => p.id)).toEqual(["c1", "c2"]);
+    expect(gap?.fix.sameService).toBe("never");
+    expect(gap?.fix.order.map((s) => s.providerId)).toEqual(["c1", "c2", "gpt"]);
+    const claude = providers.slice(0, 2);
+    const twins = gapIn(rules({ order }), claude);
+    expect(twins?.helpers.map((p) => p.id)).toEqual(["c2", "c1"]);
+    expect(twins?.fix.sameService).toBe("listed");
+    const alone = gapIn(rules({ order }), claude.slice(0, 1));
+    expect(alone?.stuck.map((p) => p.id)).toEqual(["c1"]);
+    expect(alone?.helpers).toEqual([]);
+  });
+
+  it("recognises a limit whoever reports it", () => {
+    for (const said of [
+      "You've hit your usage limit.",
+      "Rate limit reached. Try again shortly.",
+      "You exceeded your current quota",
+      "Your credit balance is too low",
+    ])
+      expect(saysLimit(said)).toBe(true);
+    expect(saysLimit("The model hit the output limit")).toBe(false);
   });
 
   it("names the model of a service that costs money", () => {

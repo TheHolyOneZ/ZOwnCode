@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type HTMLAttributes } from 'react';
+import { tooSoon } from '@/lib/calm';
 
 export interface DarkVeilProps extends HTMLAttributes<HTMLDivElement> {
   color?: string;
@@ -467,6 +468,10 @@ export const DarkVeil = ({
     const frame = (now: number) => {
       raf = 0;
       if (!visible || document.hidden) return;
+      if (last && tooSoon(now, last)) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const s = settingsRef.current;
       const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
       last = now;

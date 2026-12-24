@@ -16,8 +16,10 @@ import { Tip } from "@/components/ui/tooltip";
 import { StatusDot } from "@/features/sidebar/Sidebar";
 import { cn } from "@/lib/cn";
 import { relativeTime } from "@/lib/format";
+import { join } from "@/lib/paths";
 import type { Chat, GitChange, GitSummary, Memory, Project, ProjectOverview } from "@/lib/types";
 import { useChats } from "@/stores/chats";
+import { useFiles } from "@/stores/files";
 import { useMemories } from "@/stores/memories";
 import { useUi } from "@/stores/ui";
 import { chatActions, chatIn } from "./actions";
@@ -252,7 +254,7 @@ function Git({
 }) {
   const openFile = (path: string) => {
     useUi.getState().openProject(project.id, "files");
-    useUi.getState().setProjectFile(path);
+    void useFiles.getState().open(join(project.path, path));
   };
   return (
     <aside className={cn(LIST, "p-4")}>

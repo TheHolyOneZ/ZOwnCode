@@ -1,67 +1,45 @@
-import { Columns3, Gauge, type LucideIcon, RectangleVertical } from "lucide-react";
+import { LayoutDashboard } from "lucide-react";
+import { useState } from "react";
 import { Shortcut } from "@/components/ui/kbd";
-import {
-  Menu,
-  MenuContent,
-  MenuLabel,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuTrigger,
-} from "@/components/ui/menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { modKey } from "@/lib/platform";
-import { type ChatLayout, useUi } from "@/stores/ui";
-
-export const LAYOUTS: Record<ChatLayout, { label: string; hint: string; icon: LucideIcon }> = {
-  focused: {
-    label: "Focused",
-    hint: "A narrow column that's easy to read",
-    icon: RectangleVertical,
-  },
-  wide: { label: "Wide", hint: "More room for the chat and the message box", icon: Columns3 },
-  cockpit: { label: "Cockpit", hint: "Limits on the left, the run on the right", icon: Gauge },
-};
-
-export const LAYOUT_IDS = Object.keys(LAYOUTS) as ChatLayout[];
+import { useUi } from "@/stores/ui";
+import { LayoutPicker, layoutName } from "./LayoutPicker";
 
 export function LayoutMenu() {
-  const layout = useUi((s) => s.layout);
-  const setLayout = useUi((s) => s.setLayout);
-  const roomy = useUi((s) => s.roomy);
-  const { label, icon: Icon } = LAYOUTS[layout];
+  const [open, setOpen] = useState(false);
+  const layoutId = useUi((s) => s.layoutId);
+  useUi((s) => s.ownLayouts);
+  const stage = useUi((s) => s.layoutId === "cockpit" && !s.roomy);
+  const label = layoutName(layoutId);
   return (
-    <Menu>
-      <MenuTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <button
           type="button"
           aria-label={`Layout: ${label}`}
           className="flex h-7 items-center gap-1.5 rounded-ctl px-2 text-ui text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg data-[state=open]:bg-glass-2 data-[state=open]:text-fg"
         >
-          <Icon className="size-3.5" strokeWidth={1.8} />
-          {label}
+          <LayoutDashboard className="size-3.5" strokeWidth={1.8} />
+          <span className="max-w-[120px] truncate">{label}</span>
         </button>
-      </MenuTrigger>
-      <MenuContent align="end" className="w-[290px]">
-        <MenuLabel className="flex items-center justify-between">
-          Layout
-          <Shortcut keys={[modKey, "Shift", "L"]} />
-        </MenuLabel>
-        <MenuRadioGroup value={layout} onValueChange={(v) => setLayout(v as ChatLayout)}>
-          {LAYOUT_IDS.map((id) => (
-            <MenuRadioItem key={id} value={id} className="h-auto items-start py-2">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-fg">{LAYOUTS[id].label}</span>
-                <span className="text-2xs text-fg-3">{LAYOUTS[id].hint}</span>
-              </div>
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-        {layout === "cockpit" && !roomy && (
-          <p className="mx-1 mt-1 border-t border-line px-1 pt-2 pb-1 text-2xs leading-relaxed text-fg-3">
+      </PopoverTrigger>
+      <PopoverContent align="end" side="bottom" className="w-[468px]">
+        <div className="flex items-baseline justify-between px-1.5 pt-1 pb-1.5">
+          <span className="text-ui font-medium text-fg">Layout</span>
+          <span className="flex items-center gap-2 text-2xs text-fg-4">
+            Drag any panel's tab to move it
+            <Shortcut keys={[modKey, "Shift", "L"]} />
+          </span>
+        </div>
+        <LayoutPicker />
+        {stage && (
+          <p className="mx-1 mt-1.5 text-2xs leading-relaxed text-fg-3">
             There's no room for the instruments right now. They come back when the window is wider
-            or the side panels are closed.
+            or the panels are closed.
           </p>
         )}
-      </MenuContent>
-    </Menu>
+      </PopoverContent>
+    </Popover>
   );
 }

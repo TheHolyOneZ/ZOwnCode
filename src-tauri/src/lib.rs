@@ -3,6 +3,8 @@ mod agent;
 mod commands;
 mod db;
 mod desktop;
+#[cfg(debug_assertions)]
+mod devcopy;
 mod domain;
 mod error;
 mod events;
@@ -11,6 +13,7 @@ mod local;
 mod lsp;
 mod mcp;
 mod media;
+mod preview;
 mod providers;
 mod secrets;
 mod shellenv;
@@ -43,6 +46,10 @@ pub fn run() {
         log::error!("internal crash: {info}");
         report(info);
     }));
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(debug_assertions)]
+    devcopy::set_apart(&mut context);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             desktop::open::handle(app, &args, std::path::Path::new(&cwd));
@@ -79,6 +86,8 @@ pub fn run() {
         .setup(|app| {
             shellenv::learn();
             let data_dir = app.path().app_data_dir()?;
+            #[cfg(debug_assertions)]
+            devcopy::fill(&data_dir);
             providers::claude_code::init(&data_dir);
             let state = Arc::new(state::AppState::new(data_dir).map_err(|e| e.message)?);
             match state.db.recover_runs() {
@@ -150,7 +159,6 @@ pub fn run() {
             commands::projects::set_project_cover,
             commands::projects::get_project_cover,
             commands::projects::pick_image,
-            commands::projects::read_project_file,
             commands::projects::reveal_path,
             commands::projects::project_overview,
             commands::chats::create_chat,
@@ -178,6 +186,14 @@ pub fn run() {
             commands::chats::context_report,
             commands::chats::export_chat,
             commands::chats::cancel_run,
+            commands::chats::carry_on,
+            commands::preview::open_preview,
+            commands::preview::close_preview,
+            commands::preview::preview_typed,
+            commands::chats::steer,
+            commands::chats::call_back,
+            commands::chats::watched_chats,
+            commands::chats::stop_watching,
             commands::local::local_overview,
             commands::local::local_places,
             commands::local::local_pick_folder,
@@ -211,8 +227,22 @@ pub fn run() {
             commands::ollama::ollama_start,
             commands::ollama::ollama_pull,
             commands::ollama::ollama_delete,
+            commands::files::file_places,
+            commands::files::list_folder,
+            commands::files::open_file,
+            commands::files::file_stamps,
+            commands::files::save_file,
+            commands::files::make_entry,
+            commands::files::move_entry,
+            commands::files::trash_entry,
+            commands::files::copy_file,
+            commands::files::show_file,
+            commands::files::find_paths,
+            commands::files::search_text,
+            commands::files::locate_files,
             commands::changes::list_changes,
             commands::changes::file_diff,
+            commands::changes::search_changes,
             commands::changes::revert_file,
             commands::changes::revert_all,
             commands::changes::resolve_approval,
@@ -222,7 +252,6 @@ pub fn run() {
             commands::rewind::rewind_preview,
             commands::rewind::rewind,
             commands::changes::search_files,
-            commands::changes::list_tree,
             commands::terminals::list_terminals,
             commands::terminals::open_terminal,
             commands::terminals::rerun_terminal,
@@ -299,7 +328,7 @@ pub fn run() {
             commands::worktrees::update_own_copy,
             commands::worktrees::project_news,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running ZOwnCode")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
@@ -309,6 +338,7 @@ pub fn run() {
                     state.lsp.stop(None);
                     state.mcp.stop();
                 }
+                agent::native::shutdown();
                 providers::claude_code::shutdown();
                 providers::codex::shutdown();
                 local::engine::shutdown();

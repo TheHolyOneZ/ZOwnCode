@@ -19,9 +19,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Actions, ContextActions, DropdownActions } from "@/components/ui/actions";
 import { Button } from "@/components/ui/button";
+import { Handle } from "@/components/ui/handle";
 import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu";
 import { Meter, meterTone } from "@/components/ui/meter";
 import { Tip } from "@/components/ui/tooltip";
@@ -42,7 +43,14 @@ import { useSuggestedCount } from "@/stores/memories";
 import { useOllama } from "@/stores/ollama";
 import { planName, tightest, usageBlocked, usePlan } from "@/stores/plan";
 import { useSelection } from "@/stores/selection";
-import { RAIL_W, SIDEBAR_W, useSidebarCollapsed, useUi } from "@/stores/ui";
+import {
+  MAX_SIDEBAR,
+  MIN_SIDEBAR,
+  RAIL_W,
+  SIDEBAR_W,
+  useSidebarCollapsed,
+  useUi,
+} from "@/stores/ui";
 
 export function Sidebar() {
   const collapsed = useSidebarCollapsed();
@@ -50,11 +58,44 @@ export function Sidebar() {
     <aside
       aria-label="Chats and projects"
       onKeyDown={walkRows}
+      data-sidebar
       className="relative z-10 flex shrink-0 flex-col overflow-hidden transition-[width] duration-200 ease-[var(--ease-out-quint)]"
-      style={{ width: collapsed ? RAIL_W : SIDEBAR_W }}
+      style={{ width: collapsed ? RAIL_W : "var(--sidebar-w)" }}
     >
       {collapsed ? <Rail /> : <Expanded />}
     </aside>
+  );
+}
+
+const setWidth = (px: number) =>
+  document.documentElement.style.setProperty("--sidebar-w", `${px}px`);
+
+export function SidebarLine({ right }: { right: boolean }) {
+  const width = useUi((s) => s.sidebarWidth);
+  const collapsed = useSidebarCollapsed();
+  const { setSidebarWidth } = useUi.getState();
+  const way = right ? -1 : 1;
+  const start = collapsed ? RAIL_W : width;
+  useLayoutEffect(() => setWidth(width), [width]);
+  return (
+    <div className="relative -mx-0.5 w-0 shrink-0">
+      <Handle
+        label="Width of the chat list"
+        now={start}
+        min={MIN_SIDEBAR}
+        max={MAX_SIDEBAR}
+        className="-left-[4.5px]"
+        onDrag={(moved) => {
+          if (!collapsed)
+            setWidth(Math.max(MIN_SIDEBAR, Math.min(MAX_SIDEBAR, start + moved * way)));
+        }}
+        onEnd={(moved) => {
+          setSidebarWidth(start + moved * way);
+          setWidth(useUi.getState().sidebarWidth);
+        }}
+        onReset={() => setSidebarWidth(SIDEBAR_W)}
+      />
+    </div>
   );
 }
 
@@ -142,7 +183,7 @@ function Expanded() {
   }, [selecting, stopSelecting]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" style={{ width: SIDEBAR_W }}>
+    <div className="flex min-h-0 flex-1 flex-col" style={{ width: "var(--sidebar-w)" }}>
       <div className="px-1.5 pb-1.5">
         <div className="grid grid-cols-2 gap-1.5">
           <Tip label="Talk to a model or let it work on your files" keys={[modKey, "N"]}>

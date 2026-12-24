@@ -9,6 +9,7 @@ export interface Queued {
   files: FileInput[];
   create?: MediaRequest;
   base?: MediaBase;
+  late?: boolean;
 }
 
 interface DraftsState {
@@ -16,7 +17,8 @@ interface DraftsState {
   queue: Record<string, Queued[]>;
   held: Record<string, boolean>;
   setText: (key: string, text: string) => void;
-  add: (chatId: string, item: Omit<Queued, "id">) => void;
+  add: (chatId: string, item: Omit<Queued, "id">) => Queued;
+  setLate: (chatId: string, id: string, late: boolean) => void;
   putBack: (chatId: string, item: Queued) => void;
   take: (chatId: string, id?: string) => Queued | undefined;
   first: (chatId: string, id: string) => void;
@@ -43,12 +45,18 @@ export const useDrafts = create<DraftsState>()(
       held: {},
       setText: (key, text) =>
         set((s) => ({ text: text ? { ...s.text, [key]: text } : without(s.text, [key]) })),
-      add: (chatId, item) =>
+      add: (chatId, item) => {
+        const queued = { ...item, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+        set((s) => withQueue(s, chatId, [...(s.queue[chatId] ?? []), queued]));
+        return queued;
+      },
+      setLate: (chatId, id, late) =>
         set((s) =>
-          withQueue(s, chatId, [
-            ...(s.queue[chatId] ?? []),
-            { ...item, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` },
-          ]),
+          withQueue(
+            s,
+            chatId,
+            (s.queue[chatId] ?? []).map((q) => (q.id === id ? { ...q, late } : q)),
+          ),
         ),
       putBack: (chatId, item) =>
         set((s) => withQueue(s, chatId, [item, ...(s.queue[chatId] ?? [])])),

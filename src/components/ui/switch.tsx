@@ -5,7 +5,7 @@ export function Switch({ className, ...props }: React.ComponentProps<typeof S.Ro
   return (
     <S.Root
       className={cn(
-        "relative inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full bg-surface-4 transition-[background-color] duration-150 data-[state=checked]:bg-iris",
+        "relative inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full bg-surface-4 inset-ring inset-ring-line-3 transition-[background-color] duration-150 data-[state=checked]:bg-iris data-[state=checked]:inset-ring-transparent",
         className,
       )}
       {...props}

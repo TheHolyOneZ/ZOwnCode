@@ -109,7 +109,7 @@ pub fn specs(write: bool, read: bool) -> Vec<ToolSpec> {
                 "command": {"type": "string"},
                 "cwd": {"type": "string", "description": "Folder to run in, relative to the project root."},
                 "timeout_secs": {"type": "integer", "description": "Default 120, max 1800."},
-                "background": {"type": "boolean", "description": "Keep it running in a terminal the user can see and go on working. Use for dev servers, watchers and anything interactive. Returns the first output and a terminal id."}
+                "background": {"type": "boolean", "description": "Keep it running in a terminal the user can see and go on working. Use for dev servers, watchers and anything interactive. Returns the first output and a terminal id. When it ends after your reply, you are called again with its output."}
             }}),
         ));
         v.push(spec(
@@ -275,6 +275,7 @@ impl TypedInput {
             exit_code: None,
             changed: None,
             terminal: Some(self.terminal.clone()),
+            files: None,
         }
     }
 }

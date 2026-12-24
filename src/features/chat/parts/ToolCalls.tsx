@@ -26,21 +26,24 @@ import {
   Users,
   Wrench,
 } from "lucide-react";
-import { memo, useContext, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tip } from "@/components/ui/tooltip";
 import { MediaCard } from "@/features/media/MediaCard";
 import { cn } from "@/lib/cn";
+import { editsOf } from "@/lib/edits";
 import { basename, dirname, formatDuration } from "@/lib/format";
 import { errorMessage, ipc } from "@/lib/ipc";
 import type { FileDiff, TodoItem, ToolCall } from "@/lib/types";
 import { useChats } from "@/stores/chats";
 import { useMedia } from "@/stores/media";
 import { useTerminals } from "@/stores/terminals";
+import { useUi } from "@/stores/ui";
 import { CheckCount, CheckList, CheckOffer } from "./CodeCheck";
 import { DiffView } from "./DiffView";
+import { Edits } from "./Edits";
 import { HelpersCard } from "./HelpersCard";
 import { MemoryChip } from "./MemoryChip";
 import { MessageCtx, PlanCard } from "./PlanCard";
@@ -137,6 +140,7 @@ const TERMINAL_VERB: Record<string, string> = {
   write: "Typed",
   stop: "Stopped",
   list: "Listed",
+  ended: "Ended",
 };
 
 function mcpParts(name: string): [string, string] | null {
@@ -289,13 +293,17 @@ function detail(call: ToolCall, partial?: string): React.ReactNode {
               "in the background"
             ) : null
           ) : m.exitCode === 0 ? (
-            took(call.durationMs)
+            call.input.action === "ended" ? (
+              "without errors"
+            ) : (
+              took(call.durationMs)
+            )
           ) : (
             <span className="text-rose">exit {m.exitCode}</span>
           )}
           {!!m.changed && (
             <span>
-              {m.exitCode != null && ", "}
+              {(m.exitCode || (m.exitCode === 0 && took(call.durationMs))) && ", "}
               {m.changed} {m.changed === 1 ? "file" : "files"} changed
             </span>
           )}
@@ -812,6 +820,28 @@ function PictureStep({ call }: { call: ToolCall }) {
   );
 }
 
+function EditCall({ call }: { call: ToolCall }) {
+  const show = useUi((s) => s.showEdits);
+  const edits = useMemo(() => editsOf(call), [call]);
+  return (
+    <ToolRow key={String(show)} call={call} defaultOpen={show}>
+      {edits.length > 0 && <Edits edits={edits} named={edits.length > 1} />}
+    </ToolRow>
+  );
+}
+
+function CommandCall({ call, children }: { call: ToolCall; children: React.ReactNode }) {
+  const show = useUi((s) => s.showEdits);
+  const edits = useMemo(() => editsOf(call), [call]);
+  const count = call.meta?.kind === "command" ? call.meta.changed : undefined;
+  return (
+    <div>
+      {children}
+      {show && edits.length > 0 && <Edits edits={edits} count={count} named />}
+    </div>
+  );
+}
+
 export function ToolCallView({ call }: { call: ToolCall }) {
   if (call.name === "ask_user" && call.meta?.kind === "question") {
     return <QuestionCard call={call} />;
@@ -842,13 +872,7 @@ export function ToolCallView({ call }: { call: ToolCall }) {
       />
     );
   }
-  if (m?.kind === "diff") {
-    return (
-      <ToolRow call={call}>
-        <DiffView lines={m.lines} name={m.path} />
-      </ToolRow>
-    );
-  }
+  if (m?.kind === "diff" || m?.kind === "patch") return <EditCall call={call} />;
   if (m?.kind === "picture" && m.file) {
     return (
       <ToolRow call={call} defaultOpen>
@@ -870,34 +894,28 @@ export function ToolCallView({ call }: { call: ToolCall }) {
       </ToolRow>
     );
   }
-  if (m?.kind === "patch") {
-    const lines = m.files.reduce((n, f) => n + f.lines.length, 0);
-    return (
-      <ToolRow call={call} defaultOpen={lines <= 24}>
-        <PatchView files={m.files} />
-      </ToolRow>
-    );
-  }
   if (call.name === "run_command" || (call.name === "terminal" && m?.kind === "command")) {
     const command = m?.kind === "command" ? m.command : String(call.input.command ?? "");
     return (
-      <ToolRow
-        call={call}
-        defaultOpen={
-          call.status === "running" ||
-          (call.name === "run_command" && m?.kind === "command" && !!m.terminal)
-            ? true
-            : undefined
-        }
-        key={`${call.id}-${call.status === "running"}`}
-      >
-        <TerminalBlock
-          command={command}
-          output={call.output}
-          running={call.status === "running"}
-          terminal={m?.kind === "command" ? m.terminal : undefined}
-        />
-      </ToolRow>
+      <CommandCall call={call}>
+        <ToolRow
+          call={call}
+          defaultOpen={
+            call.status === "running" ||
+            (call.name === "run_command" && m?.kind === "command" && !!m.terminal)
+              ? true
+              : undefined
+          }
+          key={`${call.id}-${call.status === "running"}`}
+        >
+          <TerminalBlock
+            command={command}
+            output={call.output}
+            running={call.status === "running"}
+            terminal={m?.kind === "command" ? m.terminal : undefined}
+          />
+        </ToolRow>
+      </CommandCall>
     );
   }
   if (call.output && !isExploreTool(call)) {

@@ -19,7 +19,7 @@ Linux, Windows and macOS. Free and open source.
 
 <br>
 
-<img src="docs/screenshots/cockpit.jpg" width="100%" alt="ZOwnCode in the Cockpit layout. Left: 62 percent of the 5 hour limit is left. Middle: the agent has edited five files and is running a check. Right: a clock at 1:18, the changed lines and a plan with 5 of 6 steps done.">
+<img src="docs/screenshots/cockpit.jpg" width="100%" alt="ZOwnCode in the Cockpit layout. Left: 64 percent of the 5 hour limit is left. Middle: the agent shows the test it wrote, a plan with 5 of 6 steps done and a running check. Right: a clock at 0:15, the changed lines and the same plan.">
 
 <sub>The screenshots show the real app with demo projects and demo accounts.</sub>
 
@@ -43,19 +43,43 @@ one window, next to your projects.
 ### Finishes the job
 
 Describe a problem in plain words. The agent looks through the project, makes the changes, runs your
-tests and tells you what it found. Several chats can work at the same time, and a message you write in
-the meantime waits in line.
+tests and tells you what it found. The code it changed is shown right in the chat, also when a command
+did it. Several chats can work at the same time.
+
+You can write while it works. Your message goes in after the current step, or once everything is done
+if you prefer. When something is still running in the background, the chat watches it and goes on by
+itself when it ends.
 
 <p align="center">
-<img src="docs/screenshots/changes.jpg" width="100%" alt="A finished chat about finding duplicate photos faster. Next to it, the Changes tab shows the edited Python file with added lines in green and removed lines in red.">
+<img src="docs/screenshots/changes.jpg" width="100%" alt="A finished chat about finding duplicate photos faster, with the changed Python code right in the reply. Next to it, the Changes tab shows the same file with added lines in green and removed lines in red.">
 </p>
 
-The side panel has the changes, a real terminal, your files and the plan. When you like the result,
-commit it right there. The model can write the message for you. The commit has your own Git name
-and isn't pushed anywhere.
+When you like the result, commit it right there. The model can write the message for you. The commit has
+your own Git name and isn't pushed anywhere.
 
 Don't like it? Put single files back, or go back to an earlier message, with or without the file
 changes since then.
+
+### Has the editor, the page and the terminal beside it
+
+Every file can be opened next to the chat, in a small editor with tabs, search and replace and a preview for
+Markdown and images. It isn't tied to the project: folders the agent used elsewhere are suggested, and you
+can type any path. If the agent changes a file you're editing, you're asked before anything is overwritten.
+
+HTML files have a live view, next to the code or on its own. It works like a small web server on your
+computer: CSS, JavaScript, images and links load as they would online, the page follows while you type, and
+its console shows what goes wrong. It also opens a dev server that already runs, such as `localhost:5173`.
+
+<p align="center">
+<img src="docs/screenshots/page.jpg" width="100%" alt="The page of a bakery next to its HTML code. A note on the page says the bakery is closed for Christmas Day. On the left, the chat that added it, with the changed code.">
+</p>
+
+The terminal is a real one. Split it, search it, copy with <kbd>Ctrl</kbd> <kbd>C</kbd>, and open a file named
+in its output with <kbd>Ctrl</kbd> and a click. Servers the agent starts keep running there.
+
+<p align="center">
+<img src="docs/screenshots/terminal.jpg" width="100%" alt="The Terminal layout: the chat above, and below it a split terminal with a dev server on the left and passed tests on the right.">
+</p>
 
 ### Asks first, if you want it to
 
@@ -77,7 +101,7 @@ In Plan mode it reads the code, asks about whatever isn't clear, and shows you t
 then press **Build it**. Nothing in your project is touched before that.
 
 <p align="center">
-<img src="docs/screenshots/plan.jpg" width="100%" alt="Plan mode in the light theme. A card lists four steps for sorting photos by camera, the files it will touch and a Build it button.">
+<img src="docs/screenshots/plan.jpg" width="100%" alt="Plan mode in the Paper theme. A card lists four steps for sorting photos by camera, the files it will touch and a Build it button.">
 </p>
 
 There are more modes. **Ask** only answers questions, **Architect** has a strong model plan and another
@@ -114,7 +138,7 @@ You see how much is left of your plan, for the 5 hours and for the week, and whe
 you hit a limit, you can carry on with another model, or let the chat go on by itself after the reset.
 
 It can also switch without you. Under **Settings > Limits** you make a list, and the next one on it
-finishes the task with the whole chat so far.
+finishes the task with the whole chat so far. If nobody in your list can take over, it says so.
 
 <p align="center">
 <img src="docs/screenshots/limits.jpg" width="760" alt="Settings, Limits. The switch Carry on by itself is on, and the list has a Claude plan, a ChatGPT plan and Ollama.">
@@ -126,33 +150,53 @@ be blocked. Anthropic's limits are meant for one person's normal use.
 
 ### Looks the way you like
 
-Three layouts for the chat. Switch in the title bar or with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd>.
-**Cockpit** is the big picture at the top of this page.
+Twelve layouts, from only the chat to file tree, editor, terminal and gauges at once. Switch in the title
+bar or with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd>. **Cockpit** is the big picture at the top of this
+page.
+
+None of them is fixed. Drag the tab of any panel to the left, the right or below the chat, split a side in
+two, put your chats on the right, and save the result under your own name. Every line between two parts can
+be dragged, and a double-click puts it back.
+
+<p align="center">
+<img src="docs/screenshots/flight.jpg" width="100%" alt="The Flight deck layout: the limit dial and the file tree on the left, the chat in the middle, an open TypeScript file and a terminal with passed tests on the right.">
+</p>
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/chat.jpg" alt="The Focused layout with a finished run: a narrow column with the steps, a short summary and a button to review three changed files."></td>
-<td width="50%"><img src="docs/screenshots/wide.jpg" alt="The Wide layout: the same kind of chat with a wider column and both plan limits in the message box."></td>
+<td width="50%"><img src="docs/screenshots/left.jpg" alt="The Left side layout: the Changes panel sits between the list of chats and the chat."></td>
+<td width="50%"><img src="docs/screenshots/code.jpg" alt="The Code first layout: file tree, a big editor and a terminal on the left, the chat on the right."></td>
 </tr>
 <tr>
-<td align="center"><b>Focused</b>, a narrow column that's easy to read</td>
-<td align="center"><b>Wide</b>, more room for the chat and the message box</td>
+<td align="center"><b>Left side</b>, panels right next to your chats</td>
+<td align="center"><b>Code first</b>, a big editor with the chat beside it</td>
 </tr>
 </table>
 
-A dark and a light theme, six colour palettes and three moving backgrounds. You can switch the movement
-off.
+37 themes, 23 dark and 14 light, among them Tokyo Night, Catppuccin, Gruvbox and Nord. They colour the
+whole app, with code and terminal. Add your own accent colour, one of eight moving backgrounds, other
+fonts and sizes, and sharper or rounder corners. You can switch the movement off.
 
 <table>
 <tr>
-<td width="33%"><img src="docs/screenshots/colors-iris.jpg" alt="The start screen in the Iris palette, dark with a blue glow."></td>
-<td width="33%"><img src="docs/screenshots/colors-borealis.jpg" alt="The start screen in the Borealis palette, dark with green light."></td>
-<td width="33%"><img src="docs/screenshots/colors-ember.jpg" alt="The start screen in the Ember palette, warm orange and gold."></td>
+<td width="33%"><img src="docs/screenshots/theme-tokyo.jpg" alt="The start screen in Tokyo Night, dark blue with slowly drifting colours."></td>
+<td width="33%"><img src="docs/screenshots/theme-synthwave.jpg" alt="The start screen in Synthwave, purple with a striped sun over a pink grid."></td>
+<td width="33%"><img src="docs/screenshots/theme-gruvbox.jpg" alt="The start screen in Gruvbox, dark brown with orange contour lines."></td>
 </tr>
 <tr>
-<td align="center">Iris</td>
-<td align="center">Borealis</td>
-<td align="center">Ember</td>
+<td align="center">Tokyo Night</td>
+<td align="center">Synthwave</td>
+<td align="center">Gruvbox</td>
+</tr>
+<tr>
+<td width="33%"><img src="docs/screenshots/theme-phosphor.jpg" alt="The start screen in Phosphor, black with falling green light."></td>
+<td width="33%"><img src="docs/screenshots/theme-midnight.jpg" alt="The start screen in Midnight, true black with stars."></td>
+<td width="33%"><img src="docs/screenshots/theme-paper.jpg" alt="The start screen in Paper, a warm light theme with fine contour lines."></td>
+</tr>
+<tr>
+<td align="center">Phosphor</td>
+<td align="center">Midnight</td>
+<td align="center">Paper</td>
 </tr>
 </table>
 
@@ -237,7 +281,7 @@ To update, download the new version and install it over the old one. Your chats 
 use [ZLauncher](https://zsync.eu/zlauncher/), it does that for you.
 
 > [!NOTE]
-> ZOwnCode is at version 0.1.0. It's developed and used on Linux. The Windows version has barely been
+> ZOwnCode is at version 0.1.1. It's developed and used on Linux. The Windows version has barely been
 > tested, and the macOS version is a beta that has barely been tested either. If something breaks,
 > please [open an issue](https://github.com/TheHolyOneZ/ZOwnCode/issues).
 
@@ -276,13 +320,15 @@ On macOS, use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd>. The full list is under
 | <kbd>Ctrl</kbd> <kbd>N</kbd> | New chat |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | New image or video |
 | <kbd>Ctrl</kbd> <kbd>K</kbd> | Search chats and run commands |
-| <kbd>Ctrl</kbd> <kbd>F</kbd> | Find in this chat |
-| <kbd>Ctrl</kbd> <kbd>B</kbd> / <kbd>Ctrl</kbd> <kbd>J</kbd> | Show or hide the sidebar / the side panel |
-| <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>4</kbd> | Changes, Terminal, Files, Plan |
+| <kbd>Ctrl</kbd> <kbd>F</kbd> | Find in this chat, or in the open file |
+| <kbd>Ctrl</kbd> <kbd>P</kbd> | Go to a file |
+| <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the open file |
+| <kbd>Ctrl</kbd> <kbd>B</kbd> / <kbd>Ctrl</kbd> <kbd>J</kbd> | Show or hide the chat list / the panels |
+| <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>7</kbd> | Changes, Terminal, Files, Editor, Plan, Limits, Run |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> | Next layout |
 | <kbd>Ctrl</kbd> <kbd>,</kbd> | Settings |
 | <kbd>Shift</kbd> <kbd>Tab</kbd> | Next chat mode |
-| <kbd>Enter</kbd> / <kbd>Shift</kbd> <kbd>Enter</kbd> | Send, or wait in line / new line |
+| <kbd>Enter</kbd> / <kbd>Shift</kbd> <kbd>Enter</kbd> | Send, also while it works / new line |
 | <kbd>Esc</kbd> | Stop the agent |
 
 ## Your data
@@ -329,9 +375,12 @@ Then:
 git clone https://github.com/TheHolyOneZ/ZOwnCode.git
 cd ZOwnCode
 pnpm install
-pnpm tauri dev      # run it
+pnpm dev            # run it
 pnpm tauri build    # build the packages for your system
 ```
+
+The version you run this way is called ZOwnCode Dev. It works next to an installed ZOwnCode and starts with
+a copy of its chats and settings, in its own data folder.
 
 The packages end up in `src-tauri/target/release/bundle/`. The interface is in `src/`, the Rust side in
 `src-tauri/src/`.

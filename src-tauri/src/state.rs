@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::agent::approvals::Approvals;
+use crate::agent::inbox::Inbox;
 use crate::agent::registry::RunRegistry;
 use crate::db::Db;
 use crate::error::{AppError, AppResult, ErrorKind};
@@ -15,6 +16,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub runs: RunRegistry,
     pub approvals: Approvals,
+    pub inbox: Inbox,
     pub mcp: crate::mcp::Manager,
     pub agents: crate::acp::conn::Manager,
     pub snapshots: crate::tools::snapshot::Snapshots,
@@ -42,6 +44,7 @@ impl AppState {
             http,
             runs: RunRegistry::default(),
             approvals: Approvals::default(),
+            inbox: Inbox::default(),
             agents: crate::acp::conn::Manager::default(),
             terminals: crate::terminals::Terminals::default(),
             lsp: crate::lsp::Manager::default(),

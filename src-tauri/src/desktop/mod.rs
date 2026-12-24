@@ -5,6 +5,7 @@ pub mod entries;
 pub mod notify;
 pub mod open;
 pub mod shortcut;
+mod speed;
 pub mod tray;
 
 use std::path::{Path, PathBuf};
@@ -225,7 +226,7 @@ pub fn keeps_running(app: &AppHandle) -> bool {
     else {
         return false;
     };
-    let working = state.runs.active().len();
+    let working = state.runs.active().len() + crate::agent::native::parked();
     let later = desktop.later();
     let keep = match desktop.settings().on_close {
         OnClose::Quit => false,
@@ -271,7 +272,7 @@ pub fn watch(app: &AppHandle, event: &AgentEvent) {
                 desktop.shown.close(&call.id);
             }
         }
-        AgentEvent::RunStarted { chat_id, .. } => {
+        AgentEvent::RunStarted { chat_id, .. } | AgentEvent::RunContinued { chat_id, .. } => {
             desktop.shown.close(&notify::chat_key(chat_id));
             desktop.tray.poke();
             desktop.awake.poke();
@@ -301,6 +302,9 @@ pub fn start(app: &AppHandle, state: &AppState) {
     let desktop = app.state::<Desktop>();
     let keys = settings.shortcut.clone();
     *held(&desktop.settings) = settings;
+    if let Some(window) = app.get_webview_window("main") {
+        speed::match_the_display(&window);
+    }
     tray::follow(app);
     awake::follow(app);
     if keys.is_some() {
@@ -308,7 +312,9 @@ pub fn start(app: &AppHandle, state: &AppState) {
     }
     let args: Vec<String> = std::env::args().collect();
     open::handle(app, &args, &std::env::current_dir().unwrap_or_default());
-    std::thread::spawn(entries::refresh);
+    if !cfg!(debug_assertions) {
+        std::thread::spawn(entries::refresh);
+    }
 }
 
 #[cfg(target_os = "linux")]

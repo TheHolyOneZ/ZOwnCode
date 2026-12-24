@@ -402,6 +402,9 @@ pub enum ToolMeta {
         #[ts(optional)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal: Option<String>,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<Vec<FileDiff>>,
     },
     Patch {
         files: Vec<FileDiff>,
@@ -818,6 +821,7 @@ pub enum SwitchWhy {
     Limit,
     Reserve,
     Down,
+    Picked,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq, PartialOrd, Ord, Hash)]

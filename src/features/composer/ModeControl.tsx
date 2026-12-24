@@ -143,14 +143,14 @@ export function ModeControl({
             type="button"
             aria-label={`Mode: ${current.label}`}
             className={cn(
-              "flex h-7 items-center gap-1.5 rounded-ctl px-2 text-ui transition-colors data-[state=open]:bg-glass-2",
+              "flex h-7 shrink-0 items-center gap-1.5 rounded-ctl px-2 text-ui transition-colors data-[state=open]:bg-glass-2",
               mode === "agent"
                 ? "text-fg-3 hover:bg-glass-2 hover:text-fg"
                 : "bg-glass-2 text-fg hover:bg-[var(--line-2)]",
             )}
           >
             <Icon className="size-3.5" strokeWidth={1.8} />
-            {mode !== "agent" && current.label}
+            {mode !== "agent" && <span className="hidden @[430px]:inline">{current.label}</span>}
           </button>
         </PopoverTrigger>
       </Tip>

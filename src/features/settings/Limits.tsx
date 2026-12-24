@@ -19,6 +19,7 @@ import { PROVIDER_LABEL, ProviderMark } from "@/features/composer/ProviderMark";
 import { cn } from "@/lib/cn";
 import {
   chainFrom,
+  gapIn,
   hasTwinBefore,
   hasTwins,
   isHome,
@@ -44,6 +45,42 @@ import { Group, Header, Row, Rows, Tag } from "./parts";
 
 const FULL_AT = ["100", "95", "90", "80"] as const;
 type FullAt = (typeof FULL_AT)[number];
+
+const RISK =
+  "OpenAI's terms forbid getting around limits, and Anthropic's limits are meant for one person's normal use, so an account could be blocked for it.";
+
+const names = (list: ProviderInfo[]) =>
+  new Intl.ListFormat("en", { type: "conjunction" }).format(list.map((p) => p.name));
+
+function NobodyLeft({ rules, providers }: { rules: LimitRules; providers: ProviderInfo[] }) {
+  const gap = gapIn(rules, providers);
+  if (!gap || rules.wait) return null;
+  const { stuck, helpers, fix } = gap;
+  const again = fix.sameService !== rules.sameService;
+  return (
+    <div className="mt-3 flex flex-col items-start gap-2.5 rounded-card bg-amber/10 px-4 py-3 text-ui">
+      <p className="text-fg">
+        Nobody takes over from {names(stuck)} yet, so a chat still stops at the limit.
+      </p>
+      {helpers.length > 0 ? (
+        <>
+          {again && (
+            <p className="max-w-[70ch] text-2xs leading-relaxed text-fg-3">
+              This switches between accounts of the same service. {RISK}
+            </p>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => void useLimits.getState().save(fix)}>
+            Let {names(helpers)} take over
+          </Button>
+        </>
+      ) : (
+        <p className="text-fg-3">
+          Add another account or model below, or let the chat wait until the limit resets.
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function Limits() {
   const rules = useLimits((s) => s.rules);
@@ -71,12 +108,13 @@ export function Limits() {
       </Rows>
       {rules.on && (
         <>
+          <NobodyLeft rules={rules} providers={providers} />
           <Order rules={rules} providers={providers} />
           <Group title="Rules" list>
             {hasTwins(providers) && (
               <Row
                 label="Second account of the same service"
-                hint="“Never” uses only the first account of each service. OpenAI's terms forbid getting around limits, and Anthropic's limits are meant for one person's normal use, so an account could be blocked for it."
+                hint={`“Never” uses only the first account of each service, “As listed” follows your order. ${RISK}`}
               >
                 <Segmented<LimitRules["sameService"]>
                   className="shrink-0"
@@ -84,6 +122,7 @@ export function Limits() {
                   onChange={(sameService) => void save({ sameService })}
                   options={[
                     { value: "never", label: "Never" },
+                    { value: "listed", label: "As listed" },
                     { value: "last", label: "Last" },
                     { value: "first", label: "First" },
                   ]}
@@ -252,7 +291,18 @@ function Entry({
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-ui text-fg">{provider.name}</span>
         {unused ? (
-          <Tag>Not used, as another account of this service comes first</Tag>
+          <span className="flex items-center gap-1.5">
+            <Tag>Not used, as another account of this service comes first</Tag>
+            <Tip label={RISK}>
+              <button
+                type="button"
+                onClick={() => void useLimits.getState().save({ sameService: "listed" })}
+                className="text-2xs text-iris hover:underline"
+              >
+                Use it too
+              </button>
+            </Tip>
+          </span>
         ) : (
           <State provider={provider} />
         )}

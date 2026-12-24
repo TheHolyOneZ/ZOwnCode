@@ -9,6 +9,7 @@ export interface LiveState {
   partials?: Record<string, string>;
   changes?: Record<string, number>;
   notices?: Record<string, string | undefined>;
+  watching?: Record<string, string[]>;
 }
 
 function lastMessage(state: LiveState, chatId: string, messageId: string): Message | undefined {
@@ -31,6 +32,7 @@ const CLEARS_NOTICE = new Set<AgentEvent["type"]>([
   "thinking_delta",
   "tool_started",
   "run_started",
+  "run_continued",
   "run_finished",
 ]);
 
@@ -48,6 +50,17 @@ export function applyAgentEvents(state: LiveState, events: AgentEvent[]): LiveSt
   });
 }
 
+function nowRunning(s: LiveState, chatId: string) {
+  const i = s.chats.findIndex((c) => c.id === chatId);
+  if (i >= 0) {
+    const [chat] = s.chats.splice(i, 1);
+    chat.status = "running";
+    chat.updatedAt = Date.now();
+    s.chats.unshift(chat);
+  }
+  s.errors[chatId] = undefined;
+}
+
 function applyOne(s: LiveState, e: AgentEvent) {
   switch (e.type) {
     case "run_started": {
@@ -58,16 +71,24 @@ function applyOne(s: LiveState, e: AgentEvent) {
         list.push(e.userMessage);
         if (e.assistantMessage) list.push(e.assistantMessage);
       }
-      const i = s.chats.findIndex((c) => c.id === e.chatId);
-      if (i >= 0) {
-        const [chat] = s.chats.splice(i, 1);
-        chat.status = "running";
-        chat.updatedAt = Date.now();
-        s.chats.unshift(chat);
-      }
-      s.errors[e.chatId] = undefined;
+      nowRunning(s, e.chatId);
       break;
     }
+    case "run_continued": {
+      const list = s.messages[e.chatId];
+      if (list) {
+        const last = list.at(-1);
+        if (last?.role === "assistant" && last.parts.length === 0) list.pop();
+        list.push(...e.userMessages, e.assistantMessage);
+      }
+      nowRunning(s, e.chatId);
+      break;
+    }
+    case "watching":
+      if (!s.watching) s.watching = {};
+      if (e.tasks.length > 0) s.watching[e.chatId] = e.tasks;
+      else delete s.watching[e.chatId];
+      break;
     case "text_delta": {
       const m = lastMessage(s, e.chatId, e.messageId);
       if (!m) break;

@@ -18,7 +18,9 @@
     "opener:allow-open-url",
     "dialog:allow-open",
     "dialog:allow-save",
+    "core:webview:allow-set-webview-zoom",
     "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-read-text",
     "window-state:default",
     "log:default"
   ]

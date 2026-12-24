@@ -6,11 +6,10 @@ import { usePrefersReducedMotion } from "@/hooks/useReducedMotion";
 import { cn } from "@/lib/cn";
 import { ipc } from "@/lib/ipc";
 import { orderIn, WORD, wordsOf } from "@/lib/media";
-import { PALETTES } from "@/lib/palettes";
 import type { MediaRequest, MediaShape } from "@/lib/types";
 import { useChats } from "@/stores/chats";
 import { useMedia } from "@/stores/media";
-import { useUi } from "@/stores/ui";
+import { currentTheme, useUi } from "@/stores/ui";
 import { Forge, leaveForge, takeForge } from "./forge";
 
 export const WIDTH: Record<MediaShape, string> = {
@@ -27,7 +26,7 @@ const unit = ([r, g, b]: [number, number, number]): [number, number, number] => 
 ];
 
 function colors() {
-  const p = PALETTES[useUi.getState().colors] ?? PALETTES.iris;
+  const p = currentTheme();
   return { c1: unit(p.aurora[0]), c2: unit(p.aurora[1]), c3: unit(p.alert[1]) };
 }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { tooSoon } from '@/lib/calm';
 
 export interface SoftAuroraProps {
   speed?: number;
@@ -412,6 +413,10 @@ const SoftAurora = ({
 
     const frame = (now: number) => {
       raf = 0;
+      if (!resizePending && tooSoon(now, last)) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       if (resizePending) {
         resizePending = false;
         applyResize();

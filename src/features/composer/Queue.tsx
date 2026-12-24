@@ -19,7 +19,9 @@ export function Queue({ chat, onEdit }: { chat: Chat; onEdit: (id: string) => vo
   if (list.length === 0) return null;
   const busy = chat.status === "running" || chat.status === "waiting";
   const inWorkflow = busy && run?.status === "running";
-  const { sendQueued } = useChats.getState();
+  const { sendQueued, setLate, unqueue } = useChats.getState();
+  const waits = (q: Queued) => inWorkflow || !!q.late || !!q.create;
+  const soon = list.some((q) => !waits(q));
   const small =
     "h-6 shrink-0 rounded-[4px] px-1.5 text-2xs text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg";
   return (
@@ -29,7 +31,9 @@ export function Queue({ chat, onEdit }: { chat: Chat; onEdit: (id: string) => vo
     >
       <p className="px-2 pb-0.5 text-2xs text-fg-4">
         {busy && !held
-          ? "Goes out when this is done"
+          ? soon
+            ? "Goes in after the current step"
+            : "Goes out when this is done"
           : list.length === 1
             ? "This message was not sent yet"
             : "These messages were not sent yet"}
@@ -46,6 +50,24 @@ export function Queue({ chat, onEdit }: { chat: Chat; onEdit: (id: string) => vo
             </span>
             {q.text && extras(q) && (
               <span className="shrink-0 text-2xs text-fg-4">{extras(q)}</span>
+            )}
+            {busy && !held && !inWorkflow && !q.create && (
+              <Tip
+                label={
+                  q.late
+                    ? "Waits until everything is done"
+                    : "Is read as soon as the current step is over"
+                }
+                side="top"
+              >
+                <button
+                  type="button"
+                  onClick={() => setLate(chat.id, q.id, !q.late)}
+                  className={small}
+                >
+                  {q.late ? "Send after this step" : "Wait until done"}
+                </button>
+              </Tip>
             )}
             {!inWorkflow && (
               <Tip
@@ -72,7 +94,7 @@ export function Queue({ chat, onEdit }: { chat: Chat; onEdit: (id: string) => vo
             <button
               type="button"
               aria-label="Remove this message"
-              onClick={() => useDrafts.getState().take(chat.id, q.id)}
+              onClick={() => unqueue(chat.id, q.id)}
               className="grid size-6 shrink-0 place-items-center rounded-[4px] text-fg-4 transition-colors hover:bg-glass-2 hover:text-fg"
             >
               <X className="size-3.5" strokeWidth={1.8} />

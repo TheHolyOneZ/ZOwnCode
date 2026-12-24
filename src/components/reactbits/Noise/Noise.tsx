@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
+import { isPointing } from '@/lib/calm';
 
 export type NoiseBlendMode = 'normal' | 'overlay' | 'soft-light' | 'multiply' | 'screen' | 'difference';
 
@@ -248,7 +249,7 @@ const Noise = ({
       if (!alive) return;
       const s = settingsRef.current;
       const rate = reduce ? 0 : s.fps;
-      if (rate > 0 && now - last >= 1000 / rate) {
+      if (rate > 0 && now - last >= 1000 / rate && !isPointing()) {
         const step = last ? Math.min(0.2, (now - last) / 1000) : 1 / rate;
         last = now;
         const span = TILE * s.size;

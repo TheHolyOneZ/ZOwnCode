@@ -119,6 +119,7 @@ pub async fn delete_chats(
 pub fn archive_chats(app: AppHandle, state: St<'_>, ids: Vec<String>) -> AppResult<()> {
     for id in &ids {
         state.runs.cancel(id);
+        agent::native::let_go(id);
         state.terminals.close_chat(&app, id);
         state.db.archive_chat(id)?;
     }
@@ -383,7 +384,7 @@ pub fn execute_plan(
         app,
         &chat_id,
         UserInput {
-            text: "Build the plan.".into(),
+            text: agent::BUILD_IT.into(),
             images: Vec::new(),
             files: None,
             create: None,
@@ -397,4 +398,36 @@ pub fn execute_plan(
 #[tauri::command]
 pub fn cancel_run(state: St<'_>, chat_id: String) -> bool {
     state.runs.cancel(&chat_id)
+}
+
+#[tauri::command(async)]
+pub fn carry_on(app: AppHandle, state: St<'_>, chat_id: String) -> AppResult<()> {
+    agent::carry_on(state.inner().clone(), app, &chat_id)
+}
+
+#[tauri::command(async)]
+pub fn steer(state: St<'_>, chat_id: String, id: String, input: UserInput) -> AppResult<bool> {
+    agent::steer(&state, &chat_id, id, input)
+}
+
+#[tauri::command]
+pub fn call_back(state: St<'_>, chat_id: String, id: String) {
+    state.inbox.call_back(&chat_id, &id);
+}
+
+#[tauri::command]
+pub fn watched_chats(state: St<'_>) -> AppResult<std::collections::HashMap<String, Vec<String>>> {
+    Ok(state
+        .db
+        .list_chats()?
+        .into_iter()
+        .map(|c| (agent::watching(&state, &c.id), c.id))
+        .filter(|(tasks, _)| !tasks.is_empty())
+        .map(|(tasks, id)| (id, tasks))
+        .collect())
+}
+
+#[tauri::command]
+pub fn stop_watching(app: AppHandle, state: St<'_>, chat_id: String) {
+    agent::stop_watching(&state, &app, &chat_id);
 }

@@ -1,10 +1,11 @@
 mod acp;
+mod live;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,11 +17,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::approvals::Decision;
 use super::builder::MessageBuilder;
+use super::inbox::Waiting;
 use super::turn::on_event;
-use super::{context, save, undo, update_call};
+use super::{RunMode, context, save, undo, update_call};
 use crate::domain::{
-    ApprovalMode, Chat, Message, ModelInfo, PlanUsage, Project, ProviderKind, Role, RunStatus,
-    ToolMeta, ToolStatus, Usage,
+    ApprovalMode, Chat, FileDiff, Message, ModelInfo, PlanUsage, Project, ProviderKind, Role,
+    RunStatus, ToolMeta, ToolStatus, Usage,
 };
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::events::{AgentEvent, emit};
@@ -33,9 +35,19 @@ use crate::tools::{
     self,
     snapshot::{Change, Shot, only_looks},
 };
+use live::Live;
 
 const OUTPUT_CAP: usize = 60_000;
 const MISSING_SESSION: &str = "No conversation found";
+const COMPARE_LIMIT: Duration = Duration::from_secs(10);
+const UNREAD_LIMIT: Duration = Duration::from_secs(45);
+const WIND_DOWN: Duration = Duration::from_secs(3);
+
+pub use live::{let_go, look_again, shutdown, watching};
+
+pub fn parked() -> usize {
+    live::count()
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Record {
@@ -50,6 +62,7 @@ fn key(chat_id: &str) -> String {
 }
 
 pub fn forget(state: &AppState, chat_id: &str) {
+    live::let_go(chat_id);
     let _ = state.db.delete_setting(&key(chat_id));
 }
 
@@ -377,6 +390,18 @@ struct Native<'a> {
     started: HashMap<String, Instant>,
     always: HashSet<String>,
     record: Record,
+    compared: (
+        mpsc::UnboundedSender<Compared>,
+        mpsc::UnboundedReceiver<Compared>,
+    ),
+    comparing: usize,
+}
+
+struct Compared {
+    message: String,
+    call: String,
+    count: usize,
+    files: Vec<FileDiff>,
 }
 
 impl Native<'_> {
@@ -414,6 +439,22 @@ impl Native<'_> {
         let mut list = others(self.state, &self.chat.id, &self.record.provider);
         list.push(self.record.clone());
         let _ = self.state.db.set_setting(&key(&self.chat.id), &list);
+    }
+
+    fn keep_place(&mut self, b: &MessageBuilder) {
+        if !b.msg.parts.is_empty() || self.record.session.is_empty() {
+            return;
+        }
+        let last = self
+            .state
+            .db
+            .list_messages(&self.chat.id)
+            .ok()
+            .and_then(|l| l.into_iter().rfind(|m| m.role == Role::Assistant));
+        if let Some(m) = last {
+            let session = self.record.session.clone();
+            self.remember(&session, &m.id);
+        }
     }
 
     fn run_status(&self, status: RunStatus) {
@@ -519,10 +560,60 @@ impl Native<'_> {
         };
         let (state, app) = (self.state.clone(), self.app.clone());
         let (chat, message, call) = (self.chat.id.clone(), message_id.to_string(), id.to_string());
+        let (cwd, tell) = (self.cwd.clone(), self.compared.0.clone());
+        self.comparing += 1;
         tokio::spawn(async move {
             let shots = task.await.unwrap_or_default();
-            undo::after(&state, &app, [&chat, &message, &call], &shots).await;
+            let changes = undo::after(&state, &app, [&chat, &message, &call], &shots).await;
+            let files = undo::diffs(&changes, |p| relative(&cwd, &p.to_string_lossy()));
+            let _ = tell.send(Compared {
+                message,
+                call,
+                count: changes.len(),
+                files,
+            });
         });
+    }
+
+    fn show_changes(&mut self, b: &mut MessageBuilder, c: Compared) {
+        self.comparing = self.comparing.saturating_sub(1);
+        if c.count == 0 {
+            return;
+        }
+        if b.msg.id == c.message {
+            update_call(self.app, b, &c.call, |call| {
+                undo::put_in(&mut call.meta, c.count, c.files);
+            });
+            return;
+        }
+        let earlier = self
+            .state
+            .db
+            .list_messages(&self.chat.id)
+            .ok()
+            .and_then(|l| l.into_iter().find(|m| m.id == c.message));
+        let Some(message) = earlier else { return };
+        let mut old = MessageBuilder::new(message);
+        if let Some(call) = old.tool_mut(&c.call) {
+            undo::put_in(&mut call.meta, c.count, c.files);
+            save(self.state, self.app, &mut old);
+        }
+    }
+
+    fn show_ready_changes(&mut self, b: &mut MessageBuilder) {
+        while let Ok(c) = self.compared.1.try_recv() {
+            self.show_changes(b, c);
+        }
+    }
+
+    async fn show_last_changes(&mut self, b: &mut MessageBuilder) {
+        let end = tokio::time::Instant::now() + COMPARE_LIMIT;
+        while self.comparing > 0 {
+            match tokio::time::timeout_at(end, self.compared.1.recv()).await {
+                Ok(Some(c)) => self.show_changes(b, c),
+                _ => break,
+            }
+        }
     }
 
     fn command_meta(&self, command: &str) -> ToolMeta {
@@ -538,6 +629,7 @@ impl Native<'_> {
             exit_code: None,
             changed: None,
             terminal: None,
+            files: None,
         }
     }
 
@@ -807,12 +899,21 @@ fn approval_mode(mode: ApprovalMode) -> &'static str {
     }
 }
 
-async fn claude(
-    n: &mut Native<'_>,
-    b: &mut MessageBuilder,
-    blocks: Vec<Value>,
-    resume: Option<&str>,
-) -> AppResult<()> {
+fn claude_key(n: &Native<'_>) -> String {
+    json!([
+        n.cfg.id,
+        n.cfg.base_url,
+        n.cfg.headers,
+        n.cwd,
+        n.extra,
+        n.chat.model.model_id,
+        cc::effort_arg(n.chat.effort),
+        n.own_window(),
+    ])
+    .to_string()
+}
+
+async fn start_claude(n: &Native<'_>, resume: Option<&str>) -> AppResult<Live> {
     let account = Account::of(&n.cfg);
     let bin = cc::locate(&account.command).ok_or_else(|| {
         AppError::provider(
@@ -820,7 +921,7 @@ async fn claude(
         )
     })?;
     let (token, dir) = private_dir()?;
-    let (asks_tx, mut asks) = mpsc::unbounded_channel();
+    let (asks_tx, asks) = mpsc::unbounded_channel();
     let hub = cc::hub().await?;
     let bridge = Arc::new(cc::Bridge::approvals(asks_tx));
     hub.bridges
@@ -845,6 +946,7 @@ async fn claude(
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--replay-user-messages",
         "--permission-mode",
         approval_mode(n.chat.approval_mode),
         "--permission-prompt-tool",
@@ -871,38 +973,174 @@ async fn claude(
         .env("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0")
         .env("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0")
         .env("MCP_TOOL_TIMEOUT", "86400000");
-    let mut p = Proc::spawn(cmd, token, dir, "Claude Code")?;
-    p.write(&cc::user_line(blocks), false).await?;
+    Ok(Live {
+        p: Proc::spawn(cmd, token, dir, "Claude Code")?,
+        asks,
+        bridge,
+        session,
+        key: claude_key(n),
+        approval: n.chat.approval_mode,
+        chat: n.chat.clone(),
+        tasks: Vec::new(),
+        timers: 0,
+        alarm: false,
+        acks: false,
+        stirred: false,
+        early: Default::default(),
+        unread: Vec::new(),
+        own: None,
+        withdrawn: HashMap::new(),
+    })
+}
+
+async fn claude(
+    n: &mut Native<'_>,
+    b: &mut MessageBuilder,
+    blocks: Option<Vec<Value>>,
+    resume: Option<&str>,
+) -> AppResult<()> {
+    let mut l = match (live::take(&n.chat.id).await, &blocks) {
+        (Some(l), None) => l,
+        (None, None) => return Ok(()),
+        (Some(l), Some(_)) if l.key == claude_key(n) && resume == Some(l.session.as_str()) => l,
+        (other, Some(_)) => {
+            if let Some(other) = other {
+                live::end(other).await;
+            }
+            start_claude(n, resume).await?
+        }
+    };
+    if l.approval != n.chat.approval_mode {
+        let mode = approval_mode(n.chat.approval_mode);
+        l.control(json!({ "subtype": "set_permission_mode", "mode": mode }))
+            .await?;
+        l.approval = n.chat.approval_mode;
+    }
+    l.chat = n.chat.clone();
+    let result = converse(n, b, &mut l, blocks).await;
+    n.show_last_changes(b).await;
+    match &result {
+        Ok(()) if l.waits() || l.stirred => live::park(n.state, n.app, l),
+        Ok(()) => {
+            l.p.write("", true).await.ok();
+        }
+        Err(e) if e.kind == ErrorKind::Cancelled && l.waits() && l.hold_still().await => {
+            live::park(n.state, n.app, l);
+        }
+        Err(_) => live::end(l).await,
+    }
+    result
+}
+
+#[derive(Default)]
+struct Turn {
+    open: HashMap<u64, Blk>,
+    usage: Usage,
+    stop: Option<StopReason>,
+    produced: bool,
+    synthetic: Option<String>,
+}
+
+async fn converse(
+    n: &mut Native<'_>,
+    b: &mut MessageBuilder,
+    l: &mut Live,
+    blocks: Option<Vec<Value>>,
+) -> AppResult<()> {
+    let session = l.session.clone();
+    l.stirred = false;
+    match blocks {
+        Some(blocks) => {
+            let id = crate::util::new_id();
+            l.p.write(&cc::user_line_as(&id, blocks), false).await?;
+            l.own = Some(id);
+        }
+        None => l.alarm = false,
+    }
     n.remember(&session, &b.msg.id);
 
-    let mut open: HashMap<u64, Blk> = HashMap::new();
-    let mut usage = Usage::default();
-    let mut stop = StopReason::EndTurn;
-    let mut produced = false;
-    let mut synthetic: Option<String> = None;
+    let mut heard = n.state.inbox.listen();
     let mut limits: Option<PlanUsage> = None;
+    let mut unread_until: Option<tokio::time::Instant> = None;
+    let Turn {
+        mut open,
+        mut usage,
+        mut stop,
+        mut produced,
+        mut synthetic,
+    } = Turn::default();
     loop {
+        let until = unread_until.unwrap_or_else(tokio::time::Instant::now);
+        let next = l.early.pop_front();
         let v = tokio::select! {
             biased;
             _ = n.cancel.cancelled() => return Err(stopped()),
-            ask = asks.recv() => {
+            ask = l.asks.recv() => {
                 if let Some((rpc, args)) = ask {
+                    if let Some(v) = next {
+                        l.early.push_front(v);
+                    }
+                    let bridge = l.bridge.clone();
                     n.permission(b, &bridge, rpc, args).await?;
                 }
                 continue;
             }
-            ev = p.events.recv() => match ev {
+            v = std::future::ready(next.clone().unwrap_or_default()), if next.is_some() => v,
+            Ok(()) = heard.changed() => {
+                let chat = n.chat.id.clone();
+                for id in n.state.inbox.called_back(&chat) {
+                    l.withdraw(&id).await?;
+                }
+                for w in n.state.inbox.take(&chat) {
+                    l.hand(w, &n.cfg.id).await?;
+                }
+                continue;
+            }
+            Some(c) = n.compared.1.recv() => {
+                n.show_changes(b, c);
+                continue;
+            }
+            _ = tokio::time::sleep_until(until), if unread_until.is_some() => {
+                return Err(AppError::provider(
+                    "Claude Code took the message but never answered it. Send it again.",
+                ));
+            }
+            ev = l.p.events.recv() => match ev {
                 Some(v) => v,
                 None => {
-                    let tail = p.tail();
+                    let tail = l.p.tail();
                     if tail.contains(MISSING_SESSION) {
                         return Err(AppError::provider(MISSING_SESSION));
                     }
-                    return Err(p.exit_error("Claude Code"));
+                    return Err(l.p.exit_error("Claude Code"));
                 }
             },
         };
-        if !v["parent_tool_use_id"].is_null() {
+        if live::opens_turn(&v) {
+            unread_until = None;
+        }
+        l.learn(&v);
+        let read = match v["type"].as_str().unwrap_or_default() {
+            "command_lifecycle" => {
+                l.acks = true;
+                v["command_uuid"]
+                    .as_str()
+                    .filter(|_| v["state"] == "started")
+            }
+            "user" if v["isReplay"] == true => v["uuid"].as_str(),
+            "control_response" => {
+                l.answered(&v);
+                continue;
+            }
+            _ => None,
+        };
+        if let Some(id) = read
+            && let Some(w) = l.read(id)
+        {
+            super::step_in(n.state, n.app, b, vec![w]);
+            n.remember(&session, &b.msg.id);
+        }
+        if !v["parent_tool_use_id"].is_null() || v["isReplay"] == true {
             continue;
         }
         match v["type"].as_str().unwrap_or_default() {
@@ -1001,6 +1239,7 @@ async fn claude(
                             Some(Blk::Tool { id, raw, json }) => {
                                 produced = true;
                                 let input = crate::providers::parse_tool_json(&json);
+                                l.used_tool(&raw, &input);
                                 if edits_file(&raw)
                                     && let Some(path) = file_of(&input)
                                 {
@@ -1022,7 +1261,7 @@ async fn claude(
                             usage.output_tokens = out;
                         }
                         if let Some(reason) = e["delta"]["stop_reason"].as_str() {
-                            stop = match reason {
+                            stop = Some(match reason {
                                 "max_tokens" => StopReason::MaxTokens,
                                 "refusal" => StopReason::Refusal(
                                     e["delta"]["stop_details"]["explanation"]
@@ -1031,7 +1270,7 @@ async fn claude(
                                 ),
                                 "tool_use" => StopReason::ToolUse,
                                 _ => StopReason::EndTurn,
-                            };
+                            });
                             n.ev(b, StreamEvent::Usage(usage.clone()));
                         }
                     }
@@ -1104,7 +1343,6 @@ async fn claude(
                 limits = Some(l);
             }
             "result" => {
-                p.write("", true).await.ok();
                 let failed = v["is_error"].as_bool().unwrap_or(false);
                 if failed || (synthetic.is_some() && !produced) {
                     let text = v["result"]
@@ -1126,14 +1364,25 @@ async fn claude(
                     return Err(cc::failed(&text, limits.as_ref()));
                 }
                 match stop {
-                    StopReason::Refusal(d) => b.push_error(match d {
+                    Some(StopReason::Refusal(d)) => b.push_error(match d {
                         Some(d) => format!("The model declined this request: {d}"),
                         None => "The model declined this request.".into(),
                     }),
-                    StopReason::MaxTokens => b.push_error(
+                    Some(StopReason::MaxTokens) => b.push_error(
                         "The reply hit the model's output limit and was cut off.".into(),
                     ),
                     _ => {}
+                }
+                if l.acks && (l.own.is_some() || !l.unread.is_empty()) {
+                    unread_until = Some(tokio::time::Instant::now() + UNREAD_LIMIT);
+                    Turn {
+                        open,
+                        usage,
+                        stop,
+                        produced,
+                        synthetic,
+                    } = Turn::default();
+                    continue;
                 }
                 return Ok(());
             }
@@ -1156,7 +1405,7 @@ async fn codex(
     text: String,
     images: Vec<(String, String)>,
     resume: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<Vec<Waiting>> {
     let account = Account::of(&n.cfg);
     let bin = cx::locate(&account.command).ok_or_else(|| {
         AppError::provider(
@@ -1213,10 +1462,23 @@ async fn codex(
 
     let mut spoke = false;
     let mut last_error: Option<String> = None;
+    let mut busy: HashSet<String> = HashSet::new();
+    let mut heard = n.state.inbox.listen();
+    let mut free = false;
     loop {
+        if free && busy.is_empty() && thread.is_some() && n.state.inbox.waits(&n.chat.id) {
+            wind_down(&mut p).await;
+            n.show_last_changes(b).await;
+            return Ok(n.state.inbox.take(&n.chat.id));
+        }
         let v = tokio::select! {
             biased;
             _ = n.cancel.cancelled() => return Err(stopped()),
+            Ok(()) = heard.changed() => continue,
+            Some(c) = n.compared.1.recv() => {
+                n.show_changes(b, c);
+                continue;
+            }
             ev = p.events.recv() => match ev {
                 Some(v) => v,
                 None => {
@@ -1233,6 +1495,21 @@ async fn codex(
         };
         let item = &v["item"];
         let key = item["id"].as_str().unwrap_or_default().to_string();
+        let acts = matches!(
+            item["type"].as_str(),
+            Some("command_execution" | "file_change" | "mcp_tool_call" | "web_search")
+        );
+        match v["type"].as_str() {
+            Some("item.started") if acts => {
+                busy.insert(key.clone());
+                free = false;
+            }
+            Some("item.completed") => {
+                busy.remove(&key);
+                free = acts;
+            }
+            _ => {}
+        }
         match (
             v["type"].as_str().unwrap_or_default(),
             item["type"].as_str().unwrap_or_default(),
@@ -1275,12 +1552,19 @@ async fn codex(
                 }
                 let code = item["exit_code"].as_i64().map(|c| c as i32);
                 let out = item["aggregated_output"].as_str().unwrap_or_default();
+                let mut changes = Vec::new();
                 if !only_looks(item["command"].as_str().unwrap_or_default()) {
                     let message = b.msg.id.clone();
-                    n.follow(&message, &[(key.clone(), PathBuf::new())]).await;
+                    changes = n.follow(&message, &[(key.clone(), PathBuf::new())]).await;
                 }
                 let failed = item["status"] != "completed" || code.is_some_and(|c| c != 0);
                 n.finish(b, &key, out, failed, code);
+                if !changes.is_empty() {
+                    let files = undo::diffs(&changes, |p| n.shown(&p.to_string_lossy()));
+                    update_call(n.app, b, &key, |c| {
+                        undo::put_in(&mut c.meta, changes.len(), files);
+                    });
+                }
             }
             ("item.started", "file_change") | ("item.completed", "file_change") => {
                 let done = v["type"] == "item.completed";
@@ -1414,11 +1698,45 @@ async fn codex(
                     context_tokens: now.map(|t| t.context),
                 };
                 n.ev(b, StreamEvent::Usage(used));
-                return Ok(());
+                n.show_last_changes(b).await;
+                return Ok(Vec::new());
             }
             _ => {}
         }
     }
+}
+
+async fn wind_down(p: &mut Proc) {
+    #[cfg(unix)]
+    if let Some(pid) = p.child.id() {
+        unsafe {
+            libc::kill(pid as i32, libc::SIGINT);
+        }
+    }
+    let _ = tokio::time::timeout(WIND_DOWN, p.child.wait()).await;
+}
+
+fn last_step(b: &MessageBuilder) -> Option<String> {
+    let call = b.msg.parts.iter().rev().find_map(|p| match p {
+        crate::domain::Part::Tool { call } => Some(call),
+        _ => None,
+    })?;
+    let on = ["command", "path", "query"]
+        .iter()
+        .find_map(|k| call.input[*k].as_str())
+        .unwrap_or(&call.name);
+    Some(clip(on.lines().next().unwrap_or_default()))
+}
+
+fn between_steps(done: Option<String>, text: &str) -> String {
+    let done = done
+        .filter(|d| !d.is_empty())
+        .map(|d| format!(" The last step you finished: {d}"))
+        .unwrap_or_default();
+    format!(
+        "{text}\n\n(I wrote this while you were working, so you were paused between two steps.{done} Take the message \
+         above into account and carry on with what you were doing, unless it says otherwise.)"
+    )
 }
 
 fn earlier_note(prior: &[WireMessage]) -> Option<String> {
@@ -1488,6 +1806,7 @@ pub(super) async fn run(
     chat: &Chat,
     b: &mut MessageBuilder,
     cancel: &CancellationToken,
+    mode: &RunMode,
 ) -> AppResult<()> {
     let cfg = state.provider_config(&chat.model.provider_id)?;
     if !cfg.kind.runs_itself() {
@@ -1526,7 +1845,7 @@ pub(super) async fn run(
         chat_id: chat.id.clone(),
         role: Role::User,
         parts: vec![crate::domain::Part::Text {
-            text: super::failover::CARRY_ON.into(),
+            text: super::failover::carry_text(state, chat, &b.msg).into(),
         }],
         model: None,
         provider_id: None,
@@ -1568,7 +1887,17 @@ pub(super) async fn run(
         trail: Vec::new(),
         started: HashMap::new(),
         always: HashSet::new(),
+        compared: mpsc::unbounded_channel(),
+        comparing: 0,
     };
+    if matches!(mode, RunMode::Wake) {
+        let result = match n.cfg.kind {
+            ProviderKind::ClaudeCode => claude(&mut n, b, None, None).await,
+            _ => Ok(()),
+        };
+        n.keep_place(b);
+        return result;
+    }
     if n.cfg.kind == ProviderKind::Acp {
         let result = acp::run(&mut n, b, asked, &past).await;
         if !b.msg.parts.is_empty() {
@@ -1577,6 +1906,7 @@ pub(super) async fn run(
         return result;
     }
     let mut attempt = past.resume.clone();
+    let mut steered: Option<(String, WireMessage)> = None;
     loop {
         let note = past.note(attempt.is_some());
         let result = match n.cfg.kind {
@@ -1585,23 +1915,20 @@ pub(super) async fn run(
                 if let Some(note) = note {
                     blocks.insert(0, json!({ "type": "text", "text": note }));
                 }
-                claude(&mut n, b, blocks, attempt.as_deref()).await
+                claude(&mut n, b, Some(blocks), attempt.as_deref())
+                    .await
+                    .map(|_| Vec::new())
             }
             _ => {
-                let mut text = note.unwrap_or_default();
-                let mut images = Vec::new();
-                for part in &last.parts {
-                    match part {
-                        WirePart::Text(t) => {
-                            text.push_str(t);
-                            text.push('\n');
-                        }
-                        WirePart::Image { media_type, data } => {
-                            images.push((media_type.clone(), data.clone()))
-                        }
-                        _ => {}
-                    }
-                }
+                let (lead, said) = match &steered {
+                    Some((_, m)) => (String::new(), m),
+                    None => (note.unwrap_or_default(), &last),
+                };
+                let (text, images) = spoken(said);
+                let text = match &steered {
+                    Some((done, _)) => between_steps(Some(done.clone()), text.trim()),
+                    None => lead + &text,
+                };
                 codex(&mut n, b, text, images, attempt.as_deref()).await
             }
         };
@@ -1618,14 +1945,45 @@ pub(super) async fn run(
                     "The earlier session for this chat is gone. Send the message again to start a new one.",
                 ));
             }
+            Ok(waiting) if !waiting.is_empty() => {
+                let done = last_step(b).unwrap_or_default();
+                let asked: Vec<Message> = waiting.iter().map(|w| w.message.clone()).collect();
+                super::step_in(state, app, b, waiting);
+                let session = n.record.session.clone();
+                n.remember(&session, &b.msg.id);
+                attempt = Some(session);
+                let Some(said) = context::to_wire(&asked, &n.cfg.id).pop() else {
+                    return Ok(());
+                };
+                steered = Some((done, said));
+            }
             other => {
                 if !b.msg.parts.is_empty() {
                     save(state, app, b);
                 }
-                return other;
+                n.keep_place(b);
+                return other.map(|_| ());
             }
         }
     }
+}
+
+fn spoken(m: &WireMessage) -> (String, Vec<(String, String)>) {
+    let mut text = String::new();
+    let mut images = Vec::new();
+    for part in &m.parts {
+        match part {
+            WirePart::Text(t) => {
+                text.push_str(t);
+                text.push('\n');
+            }
+            WirePart::Image { media_type, data } => {
+                images.push((media_type.clone(), data.clone()));
+            }
+            _ => {}
+        }
+    }
+    (text, images)
 }
 
 #[cfg(test)]
@@ -1712,5 +2070,13 @@ mod tests {
         assert_eq!(list[1].session, "s2");
         assert!(known(None).is_empty());
         assert!(known(Some(json!("broken"))).is_empty());
+    }
+
+    #[test]
+    fn a_message_between_two_steps_says_where_it_landed() {
+        let said = between_steps(Some("npm test".into()), "use tabs");
+        assert!(said.starts_with("use tabs\n\n("));
+        assert!(said.contains("The last step you finished: npm test"));
+        assert!(!between_steps(Some(String::new()), "x").contains("last step"));
     }
 }

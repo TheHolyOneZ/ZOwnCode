@@ -8,11 +8,11 @@ use super::St;
 use crate::agent::approvals::Decision;
 use crate::agent::chat_roots;
 use crate::db::checkpoints::Original;
-use crate::domain::{DiffLine, Project};
+use crate::domain::{DiffKind, DiffLine, Project};
 use crate::error::{AppError, AppResult};
 use crate::events::{AgentEvent, emit};
 use crate::state::AppState;
-use crate::tools::{diff, fs, search};
+use crate::tools::{diff, search};
 use crate::worktrees::{self, Worktree};
 
 #[derive(Debug, Serialize, TS)]
@@ -139,6 +139,73 @@ pub async fn file_diff(state: St<'_>, chat_id: String, path: String) -> AppResul
     .await
 }
 
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeHits {
+    pub path: String,
+    pub lines: Vec<DiffLine>,
+    pub more: u32,
+}
+
+const HITS_PER_FILE: usize = 4;
+
+fn hits(lines: Vec<DiffLine>, query: &str) -> Option<(Vec<DiffLine>, u32)> {
+    let query = query.to_lowercase();
+    let mut found: Vec<DiffLine> = lines
+        .into_iter()
+        .filter(|l| matches!(l.kind, DiffKind::Add | DiffKind::Del))
+        .filter(|l| l.text.to_lowercase().contains(&query))
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    let more = found.len().saturating_sub(HITS_PER_FILE) as u32;
+    found.truncate(HITS_PER_FILE);
+    Some((found, more))
+}
+
+#[tauri::command]
+pub async fn search_changes(
+    state: St<'_>,
+    chat_id: String,
+    query: String,
+) -> AppResult<Vec<ChangeHits>> {
+    let query = query.trim().to_string();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let copies = copies_of(&state, &chat_id)?;
+    let mut sides: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+    for w in &copies {
+        for f in worktrees::changes(&state, w).await? {
+            let before = worktrees::before(w, Path::new(&f.path)).await?;
+            sides.push((f.path, before));
+        }
+    }
+    aside(&state, move |s| {
+        let own = s.db.chat_originals(&chat_id)?.into_iter();
+        sides.extend(
+            own.filter(|o| worktrees::owner(&copies, Path::new(&o.path)).is_none())
+                .map(|o| (o.path, o.before)),
+        );
+        Ok(sides
+            .into_iter()
+            .filter_map(|(path, before)| {
+                let now = std::fs::read(&path).ok();
+                if before == now || before.as_deref().or(now.as_deref()).is_none_or(binary) {
+                    return None;
+                }
+                let old = before.as_deref().map(text).unwrap_or_default();
+                let new = now.as_deref().map(text).unwrap_or_default();
+                let (lines, more) = hits(diff::diff(&old, &new).lines, &query)?;
+                Some(ChangeHits { path, lines, more })
+            })
+            .collect())
+    })
+    .await
+}
+
 fn revert_one(state: &AppState, chat_id: &str, path: &str) -> AppResult<()> {
     let o = state
         .db
@@ -244,37 +311,20 @@ pub async fn search_files(
         .map_err(|e| AppError::internal(e.to_string()))
 }
 
-#[derive(Debug, Serialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct TreeEntry {
-    pub name: String,
-    pub path: String,
-    pub dir: bool,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[tauri::command(async)]
-pub fn list_tree(
-    state: St<'_>,
-    project_id: String,
-    path: String,
-    chat_id: Option<String>,
-) -> AppResult<Vec<TreeEntry>> {
-    let roots = chat_roots(&state.db.projects_at(&[project_id], chat_id.as_deref()));
-    let dir = roots.resolve_read(&path)?;
-    let mut entries: Vec<TreeEntry> = fs::walker(&dir, Some(1))
-        .filter_map(Result::ok)
-        .filter(|e| e.depth() == 1)
-        .map(|e| TreeEntry {
-            name: e.file_name().to_string_lossy().into_owned(),
-            path: roots.display(e.path()),
-            dir: e.file_type().is_some_and(|t| t.is_dir()),
-        })
-        .collect();
-    entries.sort_by(|a, b| {
-        b.dir
-            .cmp(&a.dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    Ok(entries)
+    #[test]
+    fn only_changed_lines_are_searched() {
+        let d = diff::diff(
+            "keep Needle\nold needle\nx\n",
+            "keep Needle\nnew NEEDLE\ny\n",
+        );
+        let (lines, more) = hits(d.lines, "needle").unwrap();
+        assert_eq!((lines.len(), more), (2, 0));
+        assert!(hits(diff::diff("a needle\n", "a needle\nb\n").lines, "needle").is_none());
+        let many = "needle\n".repeat(9);
+        assert_eq!(hits(diff::diff("", &many).lines, "needle").unwrap().1, 5);
+    }
 }

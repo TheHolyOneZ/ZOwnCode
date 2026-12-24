@@ -68,7 +68,7 @@ export function Run({ chat, model }: { chat: Chat; model?: ModelInfo }) {
           <Fact name="Changed">
             <button
               type="button"
-              onClick={() => useUi.getState().setRightPanel(true, "changes")}
+              onClick={() => useUi.getState().showPanel("changes")}
               className="pointer-events-auto -my-0.5 -mr-1.5 flex items-center gap-2 rounded-[5px] px-1.5 py-0.5 transition-colors hover:bg-glass-2"
             >
               {work.changed.files} {work.changed.files === 1 ? "file" : "files"}

@@ -7,6 +7,7 @@ const WHY: Record<SwitchPart["why"], string> = {
   limit: "reached its limit",
   reserve: "is almost at its limit",
   down: "didn't answer",
+  picked: "handed over",
 };
 
 export function SwitchLine({ from, to, why }: Omit<SwitchPart, "type">) {

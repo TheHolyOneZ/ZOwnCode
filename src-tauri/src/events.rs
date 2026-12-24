@@ -23,6 +23,16 @@ pub enum AgentEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         assistant_message: Option<Message>,
     },
+    RunContinued {
+        chat_id: String,
+        user_messages: Vec<Message>,
+        assistant_message: Message,
+        taken: Vec<String>,
+    },
+    Watching {
+        chat_id: String,
+        tasks: Vec<String>,
+    },
     TextDelta {
         chat_id: String,
         message_id: String,

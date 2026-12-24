@@ -8,6 +8,7 @@ import {
   HardDriveDownload,
   Image,
   ImagePlus,
+  LayoutDashboard,
   MessageSquare,
   PanelLeft,
   PanelRight,
@@ -22,11 +23,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd, Shortcut } from "@/components/ui/kbd";
+import { PANEL } from "@/features/panels/meta";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
-import { LAYOUT_IDS, LAYOUTS } from "@/features/titlebar/LayoutMenu";
+import { PANELS, PRESETS } from "@/lib/arrange";
 import { exportChat } from "@/lib/exportChat";
 import { ipc } from "@/lib/ipc";
 import { inTauri, modKey } from "@/lib/platform";
+import { THEMES } from "@/lib/themes";
 import type { SearchHit } from "@/lib/types";
 import { useChats } from "@/stores/chats";
 import { openStudio } from "@/stores/media";
@@ -141,25 +144,10 @@ function Palette({ close }: { close: () => void }) {
           <Command.Item className={itemCls} onSelect={run(ui.toggleSidebar)}>
             <PanelLeft /> Toggle sidebar <Shortcut keys={[modKey, "B"]} className="ml-auto" />
           </Command.Item>
-          <Command.Item className={itemCls} onSelect={run(ui.toggleRightPanel)}>
-            <PanelRight /> Toggle side panel <Shortcut keys={[modKey, "J"]} className="ml-auto" />
+          <Command.Item className={itemCls} onSelect={run(ui.toggleDocks)}>
+            <PanelRight /> Show or hide the panels{" "}
+            <Shortcut keys={[modKey, "J"]} className="ml-auto" />
           </Command.Item>
-          {LAYOUT_IDS.map((id) => {
-            const { label, icon: Icon } = LAYOUTS[id];
-            return (
-              <Command.Item
-                key={id}
-                value={`layout ${label} view mode width hud`}
-                className={itemCls}
-                onSelect={run(() => {
-                  ui.setLayout(id);
-                  ui.setView("chat");
-                })}
-              >
-                <Icon /> {label} layout
-              </Command.Item>
-            );
-          })}
           <Command.Item className={itemCls} onSelect={run(() => void addProject())}>
             <FolderPlus /> Add project folder
           </Command.Item>
@@ -182,6 +170,54 @@ function Palette({ close }: { close: () => void }) {
             <Settings /> Settings <Shortcut keys={[modKey, ","]} className="ml-auto" />
           </Command.Item>
         </Command.Group>
+        {query.trim() && (
+          <Command.Group heading="Panels, layouts and themes" className="palette-group">
+            {PANELS.map((id) => {
+              const { label, icon: Icon } = PANEL[id];
+              return (
+                <Command.Item
+                  key={id}
+                  value={`panel ${label} show open`}
+                  className={itemCls}
+                  onSelect={run(() => {
+                    ui.setView("chat");
+                    ui.showPanel(id);
+                  })}
+                >
+                  <Icon /> Show {label.toLowerCase()}
+                </Command.Item>
+              );
+            })}
+            {[...PRESETS, ...ui.ownLayouts].map((l) => (
+              <Command.Item
+                key={l.id}
+                value={`layout ${l.label} view mode ${l.id}`}
+                className={itemCls}
+                onSelect={run(() => {
+                  ui.setLayout(l.id);
+                  ui.setView("chat");
+                })}
+              >
+                <LayoutDashboard /> {l.label} layout
+              </Command.Item>
+            ))}
+            {THEMES.map((t) => (
+              <Command.Item
+                key={t.id}
+                value={`theme ${t.label} ${t.kind === "dawn" ? "light" : "dark"} colors ${t.id}`}
+                className={itemCls}
+                onSelect={run(() => ui.pickTheme(t))}
+              >
+                <span
+                  aria-hidden
+                  className="size-4 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_var(--line-3)]"
+                  style={{ background: `linear-gradient(135deg, ${t.bg} 52%, ${t.accent} 52%)` }}
+                />
+                {t.label} theme
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
         {activeChatId && (
           <Command.Group heading="This chat" className="palette-group">
             <Command.Item

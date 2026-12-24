@@ -26,7 +26,7 @@ import type {
 } from "@/lib/types";
 import { useAgents } from "./agents";
 import { patiently, tellKept, useCopies } from "./copies";
-import { NEW_CHAT, NEW_MEDIA, useDrafts } from "./drafts";
+import { NEW_CHAT, NEW_MEDIA, type Queued, useDrafts } from "./drafts";
 import { useLater } from "./later";
 import { useMedia } from "./media";
 import { useMemories } from "./memories";
@@ -58,6 +58,7 @@ interface ChatsState {
   changes: Record<string, number>;
   notices: Record<string, string | undefined>;
   stopped: Record<string, string | undefined>;
+  watching: Record<string, string[]>;
   models: ModelInfo[];
   providers: ProviderInfo[];
   activeChatId: string | null;
@@ -72,6 +73,10 @@ interface ChatsState {
   markSeen: (id: string) => void;
   send: (text: string, attached?: Attached) => Promise<boolean>;
   sendQueued: (chatId: string, id?: string) => Promise<void>;
+  queue: (chatId: string, item: Omit<Queued, "id">) => void;
+  unqueue: (chatId: string, id?: string) => Queued | undefined;
+  setLate: (chatId: string, id: string, late: boolean) => void;
+  stopWatching: (chatId: string) => void;
   stop: (chatId: string) => void;
   regenerate: (chatId: string) => Promise<void>;
   resume: (chatId: string) => Promise<void>;
@@ -123,6 +128,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
   changes: {},
   notices: {},
   stopped: {},
+  watching: {},
   models: [],
   providers: [],
   activeChatId: null,
@@ -165,6 +171,10 @@ export const useChats = create<ChatsState>()((set, get) => ({
     const previous = page.__zowncodeUnlisten;
     page.__zowncodeUnlisten = unlisten;
     previous?.();
+    ipc
+      .watchedChats()
+      .then((watching) => set({ watching }))
+      .catch(() => {});
     ipc
       .ollamaStatus()
       .then(() => ipc.listModels())
@@ -314,6 +324,30 @@ export const useChats = create<ChatsState>()((set, get) => ({
     }
   },
 
+  queue: (chatId, item) => {
+    const queued = useDrafts.getState().add(chatId, item);
+    if (!queued.late) steer(chatId, queued);
+  },
+
+  unqueue: (chatId, id) => {
+    const drafts = useDrafts.getState();
+    const item = id ? drafts.take(chatId, id) : drafts.take(chatId);
+    if (item && inTauri) ipc.callBack(chatId, item.id).catch(() => {});
+    return item;
+  },
+
+  setLate: (chatId, id, late) => {
+    useDrafts.getState().setLate(chatId, id, late);
+    const item = useDrafts.getState().queue[chatId]?.find((q) => q.id === id);
+    if (!item || !inTauri) return;
+    if (late) ipc.callBack(chatId, id).catch(() => {});
+    else steer(chatId, item);
+  },
+
+  stopWatching: (chatId) => {
+    ipc.stopWatching(chatId).catch((e) => toast.error(errorMessage(e)));
+  },
+
   stop: (chatId) => {
     useDrafts.getState().hold(chatId, true);
     set((s) => ({ stopped: { ...s.stopped, [chatId]: s.messages[chatId]?.at(-1)?.id } }));
@@ -329,8 +363,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
       await useWorkflows.getState().goOn(chatId, "continue");
       return;
     }
-    const text = "Continue exactly where you stopped.";
-    await ipc.sendMessage(chatId, { text, images: [] }).catch((e) => toast.error(errorMessage(e)));
+    await ipc.carryOn(chatId).catch((e) => toast.error(errorMessage(e)));
   },
 
   editMessage: async (chatId, messageId, text) => {
@@ -583,6 +616,14 @@ export const useChats = create<ChatsState>()((set, get) => ({
   },
 }));
 
+function steer(chatId: string, item: Queued) {
+  if (item.create || !inTauri) return;
+  const { text, images, files } = item;
+  ipc
+    .steer(chatId, item.id, { text, images, files: files.length ? files : undefined })
+    .catch(() => {});
+}
+
 function applyEvents(events: AgentEvent[]) {
   const s = useChats.getState();
   const next = applyAgentEvents(
@@ -594,6 +635,7 @@ function applyEvents(events: AgentEvent[]) {
       partials: s.partials,
       changes: s.changes,
       notices: s.notices,
+      watching: s.watching,
     },
     events,
   );
@@ -602,6 +644,7 @@ function applyEvents(events: AgentEvent[]) {
     partials: next.partials ?? {},
     changes: next.changes ?? {},
     notices: next.notices ?? {},
+    watching: next.watching ?? {},
   });
   for (const e of events) react(e);
 }
@@ -665,6 +708,9 @@ function react(e: AgentEvent) {
       break;
     case "agent_progress":
       useAgents.getState().moved(e);
+      break;
+    case "run_continued":
+      for (const id of e.taken) useDrafts.getState().take(e.chatId, id);
       break;
     case "run_finished":
       if (useMedia.getState().making[e.chatId])

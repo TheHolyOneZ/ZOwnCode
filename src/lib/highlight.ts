@@ -1,5 +1,3 @@
-import { dawnTheme, nocturneTheme } from "./shikiTheme";
-
 export function languageOf(name: string): string | null {
   const lower = name.toLowerCase();
   if (lower === "dockerfile") return "docker";
@@ -76,22 +74,4 @@ export function languageOf(name: string): string | null {
     nix: "nix",
   };
   return map[ext] ?? null;
-}
-
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-export function plainHtml(code: string): string {
-  const lines = code.split("\n").map((l) => `<span class="line">${esc(l)}</span>`);
-  return `<pre><code>${lines.join("\n")}</code></pre>`;
-}
-
-export async function highlight(code: string, name: string, dark: boolean): Promise<string> {
-  const lang = languageOf(name);
-  if (!lang || code.length > 150_000) return plainHtml(code);
-  try {
-    const { codeToHtml } = await import("shiki");
-    return await codeToHtml(code, { lang, theme: dark ? nocturneTheme : dawnTheme });
-  } catch {
-    return plainHtml(code);
-  }
 }

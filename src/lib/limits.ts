@@ -34,6 +34,7 @@ export function chainFrom(
     const p = providers.find((x) => x.id === s.providerId && x.enabled);
     return p && (p.id !== from.id || s.modelId) ? [p] : [];
   });
+  if (rules.sameService === "listed") return once(rows);
   const twin = (p: ProviderInfo) => p.id !== from.id && sameService(from, p);
   const others = rows.filter((p) => !twin(p));
   const firsts = others.filter((p, i) => !hasTwinBefore(others, i, p));
@@ -44,8 +45,37 @@ export function chainFrom(
       : rules.sameService === "last"
         ? [...others, ...twins]
         : firsts;
-  return all.filter((p, i) => all.findIndex((x) => x.id === p.id) === i);
+  return once(all);
 }
+
+export const saysLimit = (message: string) =>
+  /usage limit|rate.?limit|limit reached|quota|credit balance|out of extra usage|you've (hit|reached) your/i.test(
+    message,
+  );
+
+export interface Gap {
+  stuck: ProviderInfo[];
+  helpers: ProviderInfo[];
+  fix: Pick<LimitRules, "order" | "sameService">;
+}
+
+export function gapIn(rules: LimitRules, providers: ProviderInfo[]): Gap | null {
+  const plans = providers.filter((p) => p.enabled && isPlan(p.kind));
+  const stuckBy = (r: LimitRules) => plans.filter((p) => chainFrom(p, r, providers).length === 0);
+  const stuck = rules.on ? stuckBy(rules) : [];
+  if (stuck.length === 0) return null;
+  const missing = plans.filter((p) => !rules.order.some((s) => s.providerId === p.id));
+  const order = [...rules.order, ...missing.map((p) => ({ providerId: p.id }))];
+  const enough = stuckBy({ ...rules, order }).length === 0;
+  const fix = { order, sameService: enough ? rules.sameService : ("listed" as const) };
+  if (stuckBy({ ...rules, ...fix }).length === stuck.length)
+    return { stuck, helpers: [], fix: { order: rules.order, sameService: rules.sameService } };
+  const helpers = stuck.flatMap((p) => chainFrom(p, { ...rules, ...fix }, providers));
+  return { stuck, helpers: once(helpers), fix };
+}
+
+const once = (list: ProviderInfo[]) =>
+  list.filter((p, i) => list.findIndex((x) => x.id === p.id) === i);
 
 export function nextEntry(
   provider: ProviderInfo,

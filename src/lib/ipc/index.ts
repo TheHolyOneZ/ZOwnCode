@@ -11,6 +11,7 @@ import type {
   Backend,
   Bootstrap,
   ChangedFile,
+  ChangeHits,
   Chat,
   ChatTools,
   CheckSettings,
@@ -22,6 +23,9 @@ import type {
   DesktopSettings,
   DesktopState,
   DiffLine,
+  FilePlace,
+  FileSave,
+  Folder,
   FoundLogin,
   GoOn,
   GoTo,
@@ -45,12 +49,14 @@ import type {
   NewAgent,
   NewChat,
   OllamaStatus,
+  OpenFile,
   OwnCommand,
   OwnCopy,
   Place,
   PlanAccount,
   PlanKind,
   PlanUsage,
+  Preview,
   Project,
   ProjectOverview,
   ProviderInfo,
@@ -58,6 +64,7 @@ import type {
   ProviderSpend,
   PullProgress,
   RewindPreview,
+  SavedFile,
   SearchEngine,
   SearchHit,
   SearchResult,
@@ -72,7 +79,7 @@ import type {
   StoreSort,
   TerminalEvent,
   TerminalInfo,
-  TreeEntry,
+  TextSearch,
   UsageSlot,
   UserInput,
   Workflow,
@@ -147,8 +154,6 @@ export const ipc = {
     invoke<Project>("set_project_cover", { id, data }),
   getProjectCover: (id: string) => invoke<string | null>("get_project_cover", { id }),
   pickImage: (title: string) => invoke<Attachment | null>("pick_image", { title }),
-  readProjectFile: (projectId: string, path: string, chatId?: string) =>
-    invoke<Attachment>("read_project_file", { projectId, path, chatId }),
   revealPath: (projectId: string, path: string, chatId?: string) =>
     invoke<void>("reveal_path", { projectId, path, chatId }),
   projectOverview: (id: string) => invoke<ProjectOverview>("project_overview", { id }),
@@ -166,6 +171,12 @@ export const ipc = {
     invoke<void>("send_message", { chatId, input }),
   cancelRun: (chatId: string) => invoke<boolean>("cancel_run", { chatId }),
   regenerate: (chatId: string) => invoke<void>("regenerate", { chatId }),
+  carryOn: (chatId: string) => invoke<void>("carry_on", { chatId }),
+  steer: (chatId: string, id: string, input: UserInput) =>
+    invoke<boolean>("steer", { chatId, id, input }),
+  callBack: (chatId: string, id: string) => invoke<void>("call_back", { chatId, id }),
+  watchedChats: () => invoke<Record<string, string[]>>("watched_chats"),
+  stopWatching: (chatId: string) => invoke<void>("stop_watching", { chatId }),
   compactChat: (chatId: string, focus?: string) =>
     invoke<boolean>("compact_chat", { chatId, focus }),
   contextReport: (chatId?: string, draft?: NewChat) =>
@@ -193,6 +204,8 @@ export const ipc = {
   findTestCommand: (projectIds: string[]) =>
     invoke<string | null>("find_test_command", { projectIds }),
 
+  searchChanges: (chatId: string, query: string) =>
+    invoke<ChangeHits[]>("search_changes", { chatId, query }),
   listChanges: (chatId: string) => invoke<ChangedFile[]>("list_changes", { chatId }),
   commitState: (chatId: string) => invoke<CommitRepo[]>("commit_state", { chatId }),
   commitMessage: (chatId: string, root: string) =>
@@ -206,8 +219,6 @@ export const ipc = {
     invoke<void>("resolve_approval", { callId, decision }),
   searchFiles: (projectIds: string[], query: string, chatId?: string) =>
     invoke<string[]>("search_files", { projectIds, query, chatId }),
-  listTree: (projectId: string, path: string, chatId?: string) =>
-    invoke<TreeEntry[]>("list_tree", { projectId, path, chatId }),
 
   listOwnCopies: () => invoke<OwnCopy[]>("list_own_copies"),
   ownCopyProblem: (projectIds: string[]) =>
@@ -283,12 +294,14 @@ export const ipc = {
   forgetMcpServer: (id: string) => invoke<void>("forget_mcp_server", { id }),
 
   listTerminals: () => invoke<TerminalInfo[]>("list_terminals"),
-  openTerminal: (
-    chatId: string | undefined,
-    projectId: string | undefined,
-    cols: number,
-    rows: number,
-  ) => invoke<TerminalInfo>("open_terminal", { chatId, projectId, cols, rows }),
+  openTerminal: (at: {
+    chatId?: string;
+    projectId?: string;
+    cwd?: string;
+    shell?: string;
+    cols: number;
+    rows: number;
+  }) => invoke<TerminalInfo>("open_terminal", { at }),
   rerunTerminal: (id: string, cols: number, rows: number) =>
     invoke<TerminalInfo>("rerun_terminal", { id, cols, rows }),
   attachTerminal: (id: string, view: number, output: Channel<ArrayBuffer>) =>
@@ -352,6 +365,31 @@ export const ipc = {
   mediaSkipHelper: (chatId: string) => invoke<void>("media_skip_helper", { chatId }),
   mediaRecent: () => invoke<Creation[]>("media_recent"),
   mediaSetHelper: (helper: MediaHelper) => invoke<void>("media_set_helper", { helper }),
+};
+
+export const fileIpc = {
+  places: (projectIds: string[], chatId?: string) =>
+    invoke<FilePlace[]>("file_places", { projectIds, chatId }),
+  folder: (path: string) => invoke<Folder>("list_folder", { path }),
+  open: (path: string) => invoke<OpenFile>("open_file", { path }),
+  stamps: (paths: string[]) => invoke<(string | null)[]>("file_stamps", { paths }),
+  save: (file: FileSave, chatId?: string) => invoke<SavedFile>("save_file", { file, chatId }),
+  make: (path: string, dir: boolean) => invoke<string>("make_entry", { path, dir }),
+  move: (from: string, to: string) => invoke<string>("move_entry", { from, to }),
+  trash: (path: string) => invoke<void>("trash_entry", { path }),
+  copy: (from: string, to: string) => invoke<void>("copy_file", { from, to }),
+  show: (path: string, open: boolean) => invoke<void>("show_file", { path, open }),
+  find: (root: string, query: string) => invoke<string[]>("find_paths", { root, query }),
+  search: (root: string, query: string, options: { case: boolean; pattern: boolean }) =>
+    invoke<TextSearch>("search_text", { root, query, ...options }),
+  locate: (names: string[], projectIds: string[], chatId?: string) =>
+    invoke<(string | null)[]>("locate_files", { names, projectIds, chatId }),
+};
+
+export const previewIpc = {
+  open: (path: string, folder?: string) => invoke<Preview>("open_preview", { path, folder }),
+  close: (port: number) => invoke<void>("close_preview", { port }),
+  typed: (path: string, text?: string) => invoke<void>("preview_typed", { path, text }),
 };
 
 export const onAgentEvent = (fn: (e: AgentEvent) => void): Promise<UnlistenFn> =>

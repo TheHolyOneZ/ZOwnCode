@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { defaultRemarkPlugins, Streamdown } from "streamdown";
+import { InlineCode } from "@/features/files/FileLink";
 import { cn } from "@/lib/cn";
 import { codePlugin, codeThemes } from "@/lib/codePlugin";
 import { literalTags } from "@/lib/literalTags";
@@ -10,6 +11,7 @@ const TYPED: typeof WRITTEN = [
   ...Object.values(defaultRemarkPlugins),
   [literalTags, { all: true }],
 ];
+const COMPONENTS = { inlineCode: InlineCode };
 const CONTROLS = {
   code: { copy: true, download: false },
   table: { copy: true, download: false, fullscreen: false },
@@ -32,6 +34,7 @@ export const Markdown = memo(function Markdown({
       shikiTheme={codeThemes}
       isAnimating={streaming}
       mode={streaming ? "streaming" : "static"}
+      components={COMPONENTS}
       controls={CONTROLS}
       lineNumbers={false}
     >

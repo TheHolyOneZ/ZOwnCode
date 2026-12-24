@@ -76,6 +76,7 @@ import {
 import { MODE_PLACEHOLDER, ModeControl, nextMode, runsNative } from "./ModeControl";
 import { ModelPicker } from "./ModelPicker";
 import { Queue } from "./Queue";
+import { WatchBar } from "./WatchBar";
 import { WorkflowPicker } from "./WorkflowPicker";
 
 interface ComposerProps {
@@ -310,7 +311,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
     else end(key);
     const base = studio ? picked : undefined;
     if (running && chat) {
-      useDrafts.getState().add(chat.id, { text: value, images, files: [], create: request, base });
+      useChats.getState().queue(chat.id, { text: value, images, files: [], create: request, base });
       return;
     }
     setSending(true);
@@ -379,7 +380,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
       a.kind === "file" ? [{ name: a.name, content: a.content }] : [],
     );
     if (running && chat) {
-      useDrafts.getState().add(chat.id, { text: value, images, files });
+      useChats.getState().queue(chat.id, { text: value, images, files });
       setText("");
       attach.clear();
       return;
@@ -421,7 +422,8 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
   const editQueued = (id?: string) => {
     if (!chat) return;
     const list = useDrafts.getState().queue[chat.id] ?? [];
-    const item = useDrafts.getState().take(chat.id, id ?? list[list.length - 1]?.id);
+    const last = id ?? list[list.length - 1]?.id;
+    const item = last ? useChats.getState().unqueue(chat.id, last) : undefined;
     if (!item) return;
     const before = text.trimEnd();
     setText(before ? `${before}\n\n${item.text}` : item.text);
@@ -473,6 +475,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
         <div className="flex flex-col">
           {top}
           {chat && <LaterBar chat={chat} />}
+          {chat && <WatchBar chat={chat} />}
           {chat && <Queue chat={chat} onEdit={editQueued} />}
           {order && (
             <CreateBar
@@ -587,7 +590,9 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 : studio
                   ? "Describe an image or a video"
                   : running
-                    ? "Write the next message. It goes out when this one is done"
+                    ? run?.status === "running"
+                      ? "Write the next message. It goes out when this is done"
+                      : "Write the next message. It goes in after the current step"
                     : workflow
                       ? "Describe what the workflow should get done"
                       : planWaits
@@ -607,7 +612,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 type="button"
                 aria-label="Attach"
                 onClick={() => void attach.pick()}
-                className="grid size-7 place-items-center rounded-ctl text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg"
+                className="grid size-7 shrink-0 place-items-center rounded-ctl text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg"
               >
                 <Paperclip className="size-4" strokeWidth={1.8} />
               </button>
@@ -687,7 +692,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                   onClick={() => void send()}
                   disabled={(!text.trim() && (!!order || !attach.items.length)) || sending}
                   aria-label={running ? "Send when this is done" : "Send"}
-                  className="accent-fill ml-1 grid size-8 place-items-center rounded-ctl transition-[background-color,opacity] hover:bg-[color-mix(in_oklab,var(--iris)_86%,var(--fg))] disabled:bg-glass-2 disabled:text-fg-4"
+                  className="accent-fill ml-1 grid size-8 shrink-0 place-items-center rounded-ctl transition-[background-color,opacity] hover:bg-[color-mix(in_oklab,var(--iris)_86%,var(--fg))] disabled:bg-glass-2 disabled:text-fg-4"
                 >
                   {running ? (
                     <ListPlus className="size-4" strokeWidth={2.2} />
@@ -761,13 +766,15 @@ function ApprovalMenu({
       <MenuTrigger asChild>
         <button
           type="button"
+          aria-label={`Approvals: ${cur.label}`}
+          title={cur.hint}
           className={cn(
-            "flex h-7 items-center gap-1.5 rounded-ctl px-2 text-ui whitespace-nowrap transition-colors hover:bg-glass-2 hover:text-fg data-[state=open]:bg-glass-2",
+            "flex h-7 shrink-0 items-center gap-1.5 rounded-ctl px-2 text-ui whitespace-nowrap transition-colors hover:bg-glass-2 hover:text-fg data-[state=open]:bg-glass-2",
             value === "full_auto" ? "text-amber" : "text-fg-3",
           )}
         >
-          <Icon className="size-3.5" strokeWidth={1.8} />
-          {cur.label}
+          <Icon className="size-3.5 shrink-0" strokeWidth={1.8} />
+          <span className="hidden @[520px]:inline">{cur.label}</span>
         </button>
       </MenuTrigger>
       <MenuContent side="top" className="w-[270px]">
@@ -824,6 +831,7 @@ function LimitNotice({ current, onPick }: { current: ModelRef; onPick: (m: Model
           ? `${account.name} needs to be signed in again. Open Settings, then Providers.`
           : `${account.name} has reached its plan limit${reset ? `, ${reset}` : ""}.`}
         {standIn && ` ${standIn} carries on until then.`}
+        {!standIn && !paused && rules.on && " Nobody in your list can take over."}
       </span>
       {!paused && (
         <button
@@ -831,7 +839,7 @@ function LimitNotice({ current, onPick }: { current: ModelRef; onPick: (m: Model
           onClick={() => openSettings("limits")}
           className="order-last h-6 rounded-[5px] px-1.5 text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg"
         >
-          {rules.on ? "Change" : "Switch by itself next time"}
+          {rules.on ? (standIn ? "Change" : "Set up who takes over") : "Switch by itself next time"}
         </button>
       )}
       {(standIn ? [] : others).map(({ provider, model }) => (
@@ -908,7 +916,7 @@ function PlanChip({ providerId }: { providerId: string }) {
         type="button"
         onClick={() => openSettings("providers")}
         aria-label={`Plan limits. ${lines.join(". ")}`}
-        className="mr-0.5 flex h-7 shrink-0 items-center gap-3 rounded-ctl px-1.5 text-2xs whitespace-nowrap text-fg-3 tabular-nums transition-colors hover:bg-glass-2 hover:text-fg-2"
+        className="mr-0.5 hidden h-7 shrink-0 items-center gap-3 rounded-ctl @[470px]:flex px-1.5 text-2xs whitespace-nowrap text-fg-3 tabular-nums transition-colors hover:bg-glass-2 hover:text-fg-2"
       >
         {shown.map((w) => (
           <span

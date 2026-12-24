@@ -27,6 +27,18 @@ const FRESH: i64 = 10 * 60_000;
 const REST_PLAN: i64 = 15 * 60_000;
 const REST_KEY: i64 = 3 * 60_000;
 
+const GO_ON: &str = "You stopped in the middle of this. Carry on with the request above from exactly where you \
+stopped. Work that is already done stays done: don't repeat it, don't start over, and don't mention the break.";
+
+pub(super) fn carry_text(state: &AppState, chat: &Chat, now: &Message) -> &'static str {
+    let moved = now.parts.iter().any(|p| matches!(p, Part::Switch { .. }));
+    if !moved && spoke_last(state, now, &chat.model) {
+        GO_ON
+    } else {
+        CARRY_ON
+    }
+}
+
 pub const CARRY_ON: &str = "The model before you had to stop in the middle of this, and you take over. Carry on with \
 the request above from exactly where it stopped. Work that is already done stays done: don't repeat it, don't \
 start over, and don't mention the change.";
@@ -37,6 +49,7 @@ start over, and don't mention the change.";
 pub enum SameService {
     #[default]
     Never,
+    Listed,
     Last,
     First,
 }
@@ -142,6 +155,10 @@ fn rests(model: &ModelRef, now: i64) -> bool {
     all.contains_key(&(model.provider_id.clone(), model.model_id.clone()))
 }
 
+pub fn rested(provider_id: &str) {
+    resting().retain(|(id, _), _| id != provider_id);
+}
+
 fn on_your_computer(kind: ProviderKind) -> bool {
     matches!(kind, ProviderKind::Ollama | ProviderKind::Local)
 }
@@ -224,14 +241,15 @@ fn in_order<'a>(
     from: &ProviderRow,
     rows: &[ProviderRow],
 ) -> Vec<(&'a StandIn, ProviderRow)> {
-    let (same, other): (Vec<_>, Vec<_>) = rules
-        .order
-        .iter()
-        .filter_map(|s| {
-            let row = rows.iter().find(|r| r.id == s.provider_id && r.enabled)?;
-            Some((s, row.clone()))
-        })
-        .partition(|(_, r)| r.id != from.id && same_service(from, r));
+    let listed = rules.order.iter().filter_map(|s| {
+        let row = rows.iter().find(|r| r.id == s.provider_id && r.enabled)?;
+        Some((s, row.clone()))
+    });
+    if rules.same_service == SameService::Listed {
+        return listed.collect();
+    }
+    let (same, other): (Vec<_>, Vec<_>) =
+        listed.partition(|(_, r)| r.id != from.id && same_service(from, r));
     match rules.same_service {
         SameService::Never => {
             let mut used: Vec<ProviderRow> = Vec::new();
@@ -243,7 +261,7 @@ fn in_order<'a>(
             });
             other
         }
-        SameService::Last => other.into_iter().chain(same).collect(),
+        SameService::Last | SameService::Listed => other.into_iter().chain(same).collect(),
         SameService::First => same.into_iter().chain(other).collect(),
     }
 }
@@ -272,7 +290,7 @@ fn named(model: &str, account: &str) -> String {
     format!("{model} on {account}")
 }
 
-fn name_of(state: &AppState, m: &ModelRef) -> String {
+pub(super) fn name_of(state: &AppState, m: &ModelRef) -> String {
     let models = state.db.list_models().unwrap_or_default();
     let label = models
         .iter()
@@ -779,6 +797,9 @@ fn hand_over(
     }
     save(state, app, b);
     let _ = state.db.set_active_run(&b.msg);
+    if matches!(mode, RunMode::Wake) {
+        *mode = RunMode::Normal;
+    }
     take_over(chat, mode, failed, next);
 }
 
@@ -871,6 +892,9 @@ mod tests {
         assert_eq!(rules.same_service, SameService::Never);
         assert_eq!(ids(&rules, &rows[0], &rows), ["c1", "gpt", "own"]);
         assert_eq!(ids(&rules, &rows[2], &rows), ["c1", "gpt", "own"]);
+        rules.same_service = SameService::Listed;
+        assert_eq!(ids(&rules, &rows[0], &rows), ["c1", "c2", "gpt", "own"]);
+        assert_eq!(ids(&rules, &rows[2], &rows), ["c1", "c2", "gpt", "own"]);
         rules.same_service = SameService::First;
         assert_eq!(ids(&rules, &rows[0], &rows), ["c2", "c1", "gpt", "own"]);
         rules.same_service = SameService::Last;

@@ -4,14 +4,16 @@ import { DropdownActions } from "@/components/ui/actions";
 import { Shortcut } from "@/components/ui/kbd";
 import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu";
 import { Tip } from "@/components/ui/tooltip";
+import { SIDE_NAME } from "@/features/panels/meta";
 import { chatActions } from "@/features/projects/actions";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { dockOpen, SIDES, type Side } from "@/lib/arrange";
 import { cn } from "@/lib/cn";
 import { isMac, modKey } from "@/lib/platform";
 import type { Chat } from "@/lib/types";
 import { useActiveChat, useChats } from "@/stores/chats";
 import { useChatCopies } from "@/stores/copies";
-import { SIDEBAR_W, useSidebarCollapsed, useUi } from "@/stores/ui";
+import { arrangementOf, useArrangement, useSidebarCollapsed, useUi } from "@/stores/ui";
 import { LayoutMenu } from "./LayoutMenu";
 import { WindowControls } from "./WindowControls";
 
@@ -21,8 +23,9 @@ const iconButton =
 export function Titlebar() {
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const collapsed = useSidebarCollapsed();
-  const toggleRight = useUi((s) => s.toggleRightPanel);
-  const rightOpen = useUi((s) => s.rightPanelOpen);
+  const mirrored = useArrangement().sidebar === "right";
+  const SideIcon = mirrored ? PanelRight : PanelLeft;
+  const slim = collapsed || mirrored;
   const setPalette = useUi((s) => s.setPalette);
   const view = useUi((s) => s.view);
 
@@ -33,7 +36,8 @@ export function Titlebar() {
           "flex h-full shrink-0 items-center transition-[width] duration-200 ease-[var(--ease-out-quint)]",
           isMac ? "pl-[82px]" : "pl-3",
         )}
-        style={{ width: collapsed ? (isMac ? 122 : 52) : SIDEBAR_W + 10 }}
+        data-sidebar
+        style={{ width: slim ? (isMac ? 122 : 52) : "calc(var(--sidebar-w) + 10px)" }}
         data-tauri-drag-region
       >
         <Tip label={collapsed ? "Show sidebar" : "Hide sidebar"} keys={[modKey, "B"]}>
@@ -44,7 +48,7 @@ export function Titlebar() {
             aria-expanded={!collapsed}
             className={iconButton}
           >
-            <PanelLeft className="size-4" strokeWidth={1.7} />
+            <SideIcon className="size-4" strokeWidth={1.7} />
           </button>
         </Tip>
       </div>
@@ -62,22 +66,73 @@ export function Titlebar() {
           <Shortcut keys={[modKey, "K"]} />
         </button>
         {view === "chat" && <LayoutMenu />}
-        {view === "chat" && (
-          <Tip label={rightOpen ? "Hide side panel" : "Show side panel"} keys={[modKey, "J"]}>
-            <button
-              type="button"
-              onClick={toggleRight}
-              aria-label="Side panel"
-              aria-expanded={rightOpen}
-              className={cn(iconButton, rightOpen && "text-fg")}
-            >
-              <PanelRight className="size-4" strokeWidth={1.7} />
-            </button>
-          </Tip>
-        )}
+        {view === "chat" && <DockButtons />}
       </div>
       {!isMac && <WindowControls />}
     </header>
+  );
+}
+
+const SHAPE: Record<Side, [number, number, number, number]> = {
+  left: [2.5, 3.5, 4, 9],
+  right: [9.5, 3.5, 4, 9],
+  bottom: [2.5, 8.7, 11, 3.8],
+};
+
+function DockButtons() {
+  const a = useArrangement();
+  const { arrange, toggleDocks } = useUi.getState();
+  const used = SIDES.filter((side) => a[side].groups.length > 0);
+  const several = used.length > 1;
+  return (
+    <div className="flex">
+      {(several ? used : used.length === 1 ? used : (["right"] as const)).map((side) => {
+        const open = a[side].open;
+        const [x, y, w, h] = SHAPE[side];
+        const what = several ? `the ${SIDE_NAME[side].toLowerCase()} panels` : "the panels";
+        return (
+          <Tip
+            key={side}
+            label={`${open ? "Hide" : "Show"} ${what}`}
+            keys={several ? undefined : [modKey, "J"]}
+          >
+            <button
+              type="button"
+              onClick={() =>
+                several
+                  ? arrange((x) => dockOpen(x, side, !arrangementOf(useUi.getState())[side].open))
+                  : toggleDocks()
+              }
+              aria-label={`${SIDE_NAME[side]} panels`}
+              aria-expanded={open}
+              className={cn(iconButton, open && "text-fg")}
+            >
+              <svg aria-hidden viewBox="0 0 16 16" className="size-4">
+                <rect
+                  x={1.6}
+                  y={2.6}
+                  width={12.8}
+                  height={10.8}
+                  rx={2}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.15}
+                />
+                <rect
+                  x={x}
+                  y={y}
+                  width={w}
+                  height={h}
+                  rx={1}
+                  fill="currentColor"
+                  className={cn("transition-opacity", open ? "opacity-90" : "opacity-30")}
+                />
+              </svg>
+            </button>
+          </Tip>
+        );
+      })}
+    </div>
   );
 }
 

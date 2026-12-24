@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use serde::Deserialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager};
 
@@ -7,7 +8,7 @@ use super::St;
 use crate::desktop::Desktop;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
-use crate::terminals::{Start, TerminalInfo};
+use crate::terminals::{Start, TerminalInfo, known_shell};
 
 fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -37,22 +38,40 @@ pub fn list_terminals(state: St<'_>) -> Vec<TerminalInfo> {
     state.terminals.list()
 }
 
-#[tauri::command(async)]
-pub fn open_terminal(
-    app: AppHandle,
-    state: St<'_>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTerminal {
     chat_id: Option<String>,
     project_id: Option<String>,
+    cwd: Option<String>,
+    shell: Option<String>,
     cols: u16,
     rows: u16,
-) -> AppResult<TerminalInfo> {
-    let cwd = folder(&state, chat_id.as_deref(), project_id.as_deref())?;
+}
+
+#[tauri::command(async)]
+pub fn open_terminal(app: AppHandle, state: St<'_>, at: NewTerminal) -> AppResult<TerminalInfo> {
+    let NewTerminal {
+        chat_id,
+        project_id,
+        cwd,
+        shell,
+        cols,
+        rows,
+    } = at;
+    if let Some(shell) = &shell {
+        known_shell(shell)?;
+    }
+    let cwd = match cwd.map(PathBuf::from).filter(|p| p.is_dir()) {
+        Some(here) => here,
+        None => folder(&state, chat_id.as_deref(), project_id.as_deref())?,
+    };
     let start = Start {
         chat: chat_id,
         command: None,
         cwd,
         by_agent: false,
-        shell: app.state::<Desktop>().settings().terminal_shell,
+        shell: shell.or_else(|| app.state::<Desktop>().settings().terminal_shell),
         cols,
         rows,
     };
@@ -117,7 +136,9 @@ pub fn resize_terminal(state: St<'_>, id: String, cols: u16, rows: u16) {
 
 #[tauri::command]
 pub fn stop_terminal(state: St<'_>, id: String) -> AppResult<()> {
-    state.terminals.get(&id)?.stop();
+    let t = state.terminals.get(&id)?;
+    t.hush();
+    t.stop();
     Ok(())
 }
 

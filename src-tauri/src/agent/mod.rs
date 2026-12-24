@@ -8,6 +8,7 @@ pub mod context;
 pub mod exec;
 pub mod failover;
 pub mod helpers;
+pub mod inbox;
 pub mod native;
 pub mod registry;
 pub mod report;
@@ -33,8 +34,8 @@ use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
 use crate::domain::{
-    Chat, ChatMode, Effort, MediaBase, MediaRequest, Message, ModelInfo, ModelRef, Part, Project,
-    ProviderKind, Role, RunStatus, ToolCall, ToolStatus,
+    Chat, ChatMode, Effort, MediaBase, MediaRequest, Message, ModelInfo, ModelRef, Part,
+    PlanStatus, Project, ProviderKind, Role, RunStatus, SwitchWhy, ToolCall, ToolMeta, ToolStatus,
 };
 use crate::error::{AppError, AppResult, ErrorKind, explain};
 use crate::events::{AgentEvent, emit};
@@ -47,6 +48,7 @@ use builder::MessageBuilder;
 use setup::{SMALL_WINDOW, Setup};
 
 pub const DEFAULT_TITLE: &str = "New chat";
+pub const BUILD_IT: &str = "Build the plan.";
 const MAX_TURNS: usize = 200;
 const SERVER_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 const MAX_MENTION_BYTES: usize = 60_000;
@@ -287,6 +289,256 @@ fn user_message(state: &AppState, chat: &Chat, input: UserInput, files: Vec<File
     }
 }
 
+pub fn steer(state: &AppState, chat_id: &str, id: String, mut input: UserInput) -> AppResult<bool> {
+    if input.create.is_some() || !state.inbox.is_open(chat_id) {
+        return Ok(false);
+    }
+    let files = input.files.take().unwrap_or_default();
+    if input.text.trim().is_empty() && input.images.is_empty() && files.is_empty() {
+        return Err(AppError::invalid("Message is empty."));
+    }
+    let chat = state.db.get_chat(chat_id)?;
+    let message = user_message(state, &chat, input, files);
+    Ok(state.inbox.add(chat_id, inbox::Waiting { id, message }))
+}
+
+fn step_in(
+    state: &AppState,
+    app: &AppHandle,
+    b: &mut MessageBuilder,
+    waiting: Vec<inbox::Waiting>,
+) {
+    b.seal();
+    if !b.msg.parts.is_empty() {
+        save(state, app, b);
+    }
+    let mut at = now_ms().max(b.msg.created_at + 1);
+    let mut taken = Vec::new();
+    let mut user_messages = Vec::new();
+    for w in waiting {
+        let mut m = w.message;
+        m.created_at = at;
+        at += 1;
+        if let Err(e) = state.db.upsert_message(&m) {
+            log::error!("could not save a message: {}", e.message);
+        }
+        taken.push(w.id);
+        user_messages.push(m);
+    }
+    let next = Message {
+        id: new_id(),
+        chat_id: b.msg.chat_id.clone(),
+        role: Role::Assistant,
+        parts: Vec::new(),
+        model: b.msg.model.clone(),
+        provider_id: b.msg.provider_id.clone(),
+        usage: None,
+        created_at: at,
+        duration_ms: None,
+    };
+    let _ = state.db.set_active_run(&next);
+    emit(
+        app,
+        AgentEvent::RunContinued {
+            chat_id: next.chat_id.clone(),
+            user_messages,
+            assistant_message: next.clone(),
+            taken,
+        },
+    );
+    let text_tools = b.text_tools;
+    *b = MessageBuilder::new(next);
+    b.text_tools = text_tools;
+}
+
+fn did_something(m: &Message) -> bool {
+    m.parts.iter().any(|p| match p {
+        Part::Error { .. } | Part::Thinking { .. } | Part::Switch { .. } => false,
+        Part::Text { text } => !text.trim().is_empty(),
+        _ => true,
+    })
+}
+
+fn approved_plan(messages: &[Message], asked: usize) -> Option<PlanInput> {
+    let from = match messages[asked].parts.as_slice() {
+        [Part::Text { text }] if text == BUILD_IT => asked.saturating_sub(1),
+        _ => asked,
+    };
+    messages[from..]
+        .iter()
+        .rev()
+        .flat_map(|m| m.parts.iter().rev())
+        .find_map(|p| match p {
+            Part::Tool { call }
+                if call.name == "submit_plan"
+                    && matches!(
+                        call.meta,
+                        Some(ToolMeta::Plan {
+                            status: PlanStatus::Approved
+                        })
+                    ) =>
+            {
+                Some(PlanInput::from_input(&call.input))
+            }
+            _ => None,
+        })
+}
+
+pub fn carry_on(state: Arc<AppState>, app: AppHandle, chat_id: &str) -> AppResult<()> {
+    if state.runs.busy(chat_id) {
+        return Err(AppError::invalid(
+            "This chat is already working. Stop it or wait for it to finish.",
+        ));
+    }
+    let mut chat = state.db.get_chat(chat_id)?;
+    let kind = state
+        .db
+        .get_provider(&chat.model.provider_id)
+        .map(|p| p.kind)
+        .ok();
+    if chat.mode == ChatMode::Native && !kind.is_some_and(|k| k.runs_itself()) {
+        chat.mode = ChatMode::Agent;
+        state.db.update_chat(&chat)?;
+        emit(&app, AgentEvent::ChatUpdated { chat: chat.clone() });
+    }
+    let mut messages = state.db.list_messages(chat_id)?;
+    let asked = messages
+        .iter()
+        .rposition(|m| m.role == Role::User)
+        .ok_or_else(|| AppError::not_found("There's nothing to continue yet."))?;
+    if !messages[asked + 1..].iter().any(did_something) {
+        let id = messages[asked].id.clone();
+        return resend(state, app, chat_id, &id, None);
+    }
+    let mut hit_limit = false;
+    while let Some(m) = messages.last_mut()
+        && m.role == Role::Assistant
+    {
+        let said = match m.parts.last() {
+            Some(Part::Error { message }) => failover::says_limit(message),
+            _ => break,
+        };
+        let moved = m.provider_id.as_deref() != Some(&chat.model.provider_id);
+        if !said && !moved {
+            break;
+        }
+        hit_limit |= said;
+        m.parts.pop();
+        let bare = !did_something(m);
+        if bare {
+            m.parts.clear();
+            state.db.delete_messages_from(chat_id, m.created_at)?;
+        } else {
+            state.db.upsert_message(m)?;
+        }
+        emit(
+            &app,
+            AgentEvent::MessageSaved {
+                chat_id: chat_id.to_string(),
+                message: m.clone(),
+            },
+        );
+        if !bare {
+            break;
+        }
+        messages.pop();
+    }
+    let before = messages[asked..]
+        .iter()
+        .rfind(|m| m.role == Role::Assistant)
+        .and_then(|m| {
+            Some(ModelRef {
+                provider_id: m.provider_id.clone()?,
+                model_id: m.model.clone()?,
+            })
+        })
+        .filter(|m| match kind {
+            Some(ProviderKind::Acp) => m.provider_id != chat.model.provider_id,
+            _ => *m != chat.model,
+        });
+    let parts = match &before {
+        Some(old) => {
+            providers::claude_code::forget(chat_id);
+            providers::codex::end_run(chat_id);
+            vec![Part::Switch {
+                from: failover::name_of(&state, old),
+                to: failover::name_of(&state, &chat.model),
+                why: if hit_limit {
+                    SwitchWhy::Limit
+                } else {
+                    SwitchWhy::Picked
+                },
+            }]
+        }
+        None => Vec::new(),
+    };
+    let mode = approved_plan(&messages, asked).map_or(RunMode::Normal, RunMode::Build);
+    if go_on(state, app, chat, parts, mode) {
+        Ok(())
+    } else {
+        Err(AppError::invalid(
+            "This chat is already working. Stop it or wait for it to finish.",
+        ))
+    }
+}
+
+fn go_on(
+    state: Arc<AppState>,
+    app: AppHandle,
+    chat: Chat,
+    parts: Vec<Part>,
+    mode: RunMode,
+) -> bool {
+    let run_id = new_id();
+    let Some(cancel) = state.runs.start(&chat.id, &run_id) else {
+        return false;
+    };
+    let last = state
+        .db
+        .list_messages(&chat.id)
+        .ok()
+        .and_then(|l| l.last().map(|m| m.created_at))
+        .unwrap_or(0);
+    let mut assistant = empty_reply(&chat, now_ms().max(last + 1));
+    assistant.parts = parts;
+    state.inbox.open(&chat.id);
+    let _ = state.db.set_active_run(&assistant);
+    let _ = state.db.touch_chat(&chat.id);
+    emit(
+        &app,
+        AgentEvent::RunContinued {
+            chat_id: chat.id.clone(),
+            user_messages: Vec::new(),
+            assistant_message: assistant.clone(),
+            taken: Vec::new(),
+        },
+    );
+    tauri::async_runtime::spawn(run(state, app, chat, assistant, run_id, cancel, mode));
+    true
+}
+
+pub fn watching(state: &AppState, chat_id: &str) -> Vec<String> {
+    let mut list = native::watching(chat_id);
+    list.extend(background::watched(state, chat_id));
+    list
+}
+
+pub fn tell_watching(state: &AppState, app: &AppHandle, chat_id: &str) {
+    emit(
+        app,
+        AgentEvent::Watching {
+            chat_id: chat_id.to_string(),
+            tasks: watching(state, chat_id),
+        },
+    );
+}
+
+pub fn stop_watching(state: &AppState, app: &AppHandle, chat_id: &str) {
+    native::let_go(chat_id);
+    background::hush(state, chat_id);
+    tell_watching(state, app, chat_id);
+}
+
 pub fn resend(
     state: Arc<AppState>,
     app: AppHandle,
@@ -354,6 +606,9 @@ fn start_run(
     if let Err(e) = saved {
         state.runs.finish(&chat.id, &run_id);
         return Err(e);
+    }
+    if !crate::media::is_order(&user) {
+        state.inbox.open(&chat.id);
     }
     crate::media::drop_unused(&state, made);
     workflow::drop_if_gone(&state, &app, &chat.id);
@@ -433,7 +688,9 @@ async fn reply(
     let mut b = MessageBuilder::new(assistant);
     let mut now = chat.clone();
     let mut relay = failover::Relay::new(state, chat);
-    if let Some(r) = &mut relay {
+    if let Some(r) = &mut relay
+        && !matches!(mode, RunMode::Wake)
+    {
         r.before(state, app, &mut now, &mut b, &mut mode, cancel)
             .await;
     }
@@ -492,6 +749,7 @@ fn finish(state: Arc<AppState>, app: AppHandle, chat: &Chat, run_id: &str, resul
         Err(e) if e.kind == ErrorKind::Cancelled => (RunStatus::Idle, None),
         Err(e) => (RunStatus::Error, Some(explain(&e.message))),
     };
+    state.inbox.close(&chat.id);
     state.runs.finish(&chat.id, run_id);
     emit(
         &app,
@@ -502,6 +760,8 @@ fn finish(state: Arc<AppState>, app: AppHandle, chat: &Chat, run_id: &str, resul
             later,
         },
     );
+    native::look_again(&chat.id);
+    tell_watching(&state, &app, &chat.id);
 
     let made = state
         .db
@@ -558,6 +818,7 @@ pub enum RunMode {
     Plan,
     Step(Option<PlanInput>),
     Review(Vec<String>),
+    Wake,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -737,7 +998,10 @@ async fn run_inner(
         .get_provider(&chat.model.provider_id)
         .is_ok_and(|p| p.kind == ProviderKind::Acp);
     if itself || chat.mode == ChatMode::Native {
-        return native::run(state, app, chat, b, cancel).await;
+        return native::run(state, app, chat, b, cancel, mode).await;
+    }
+    if matches!(mode, RunMode::Wake) {
+        *mode = RunMode::Normal;
     }
     let main = phase_for(state, &chat.model, chat.effort)?;
 
@@ -864,7 +1128,7 @@ async fn run_inner(
         RunMode::Step(None) => format!("{}\n\n{}", setup.prompt(true), workflow::GUIDE),
         RunMode::Review(_) => format!("{}\n\n{}", setup.prompt(false), workflow::REVIEWER),
         RunMode::Normal if ask => format!("{}\n\n{ASK_MODE}", setup.prompt(false)),
-        RunMode::Normal | RunMode::Plan => setup.prompt(true),
+        RunMode::Normal | RunMode::Plan | RunMode::Wake => setup.prompt(true),
     } + &context::more_tools_block(&deferred);
     agent_loop(&ctx, &main, &system, &tools, &deferred, b, false).await?;
     Ok(())
@@ -910,6 +1174,16 @@ async fn agent_loop(
     let mut nudged = false;
     let mut nudge_now: Option<&str> = None;
     for _ in 0..MAX_TURNS {
+        let waiting = match &ctx.only {
+            None => state.inbox.take(&chat.id),
+            Some(_) => Vec::new(),
+        };
+        if !waiting.is_empty() {
+            step_in(state, app, b, waiting);
+            earlier = Earlier::load(state, chat, &ctx.skills, None, &b.msg.id, &phase.cfg.id)?;
+            nudged = false;
+            nudge_now = None;
+        }
         let mut wire = earlier.with(&b.msg, &phase.cfg.id);
         if manages_context && budget.shrink(system, &mut wire, false) {
             log::info!("removed older tool output to stay inside the context window");
@@ -946,7 +1220,9 @@ async fn agent_loop(
                 .last()
                 .is_some_and(|m| m.role == providers::WireRole::Assistant)
         {
-            wire.push(providers::WireMessage::user(failover::CARRY_ON));
+            wire.push(providers::WireMessage::user(failover::carry_text(
+                state, chat, &b.msg,
+            )));
         }
         let estimated = compact::estimate_tokens(system, &wire);
         if let Some(text) = nudge_now.take() {
@@ -1188,5 +1464,85 @@ mod tests {
         assert!(!super::ends_with_question(&msg(
             "Done. Is it fine? I think so."
         )));
+    }
+}
+
+#[cfg(test)]
+mod carry_on_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn message(role: Role, parts: Vec<Part>) -> Message {
+        Message {
+            id: new_id(),
+            chat_id: "c".into(),
+            role,
+            parts,
+            model: None,
+            provider_id: None,
+            usage: None,
+            created_at: 0,
+            duration_ms: None,
+        }
+    }
+
+    fn text(t: &str) -> Part {
+        Part::Text { text: t.into() }
+    }
+
+    fn plan(status: PlanStatus) -> Part {
+        Part::Tool {
+            call: ToolCall {
+                id: "p".into(),
+                name: "submit_plan".into(),
+                input: json!({ "summary": "s", "steps": ["one", "two"] }),
+                status: ToolStatus::Done,
+                output: None,
+                error: None,
+                duration_ms: None,
+                meta: Some(ToolMeta::Plan { status }),
+                checks: None,
+                opaque: None,
+            },
+        }
+    }
+
+    #[test]
+    fn an_error_alone_is_not_work_worth_keeping() {
+        let error = Part::Error {
+            message: "You've hit your usage limit.".into(),
+        };
+        assert!(!did_something(&message(
+            Role::Assistant,
+            vec![text(" "), error.clone()]
+        )));
+        assert!(did_something(&message(
+            Role::Assistant,
+            vec![text("Done half of it"), error]
+        )));
+        assert!(!did_something(&message(Role::Assistant, Vec::new())));
+    }
+
+    #[test]
+    fn carrying_on_keeps_building_an_approved_plan() {
+        let approved = [
+            message(Role::User, vec![text("make it")]),
+            message(Role::Assistant, vec![plan(PlanStatus::Approved)]),
+            message(Role::User, vec![text(BUILD_IT)]),
+            message(Role::Assistant, vec![text("working")]),
+        ];
+        assert_eq!(approved_plan(&approved, 2).unwrap().steps.len(), 2);
+        let changed = [
+            approved[0].clone(),
+            approved[1].clone(),
+            message(Role::User, vec![text("something else")]),
+            approved[3].clone(),
+        ];
+        assert!(approved_plan(&changed, 2).is_none());
+        let waiting = [
+            approved[0].clone(),
+            message(Role::Assistant, vec![plan(PlanStatus::Proposed)]),
+        ];
+        assert!(approved_plan(&waiting, 0).is_none());
     }
 }

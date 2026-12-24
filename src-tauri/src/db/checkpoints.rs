@@ -88,6 +88,17 @@ impl Db {
         Ok(saved)
     }
 
+    pub fn changed_paths(&self, chat_id: &str) -> AppResult<Vec<PathBuf>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT path FROM checkpoints WHERE chat_id = ?1 GROUP BY path ORDER BY MAX(created_at)",
+        )?;
+        let rows = stmt
+            .query_map([chat_id], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().map(PathBuf::from).collect())
+    }
+
     pub fn chat_originals(&self, chat_id: &str) -> AppResult<Vec<Original>> {
         self.originals_since(chat_id, 0)
     }

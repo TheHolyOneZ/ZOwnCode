@@ -1,21 +1,23 @@
 import { FolderX } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Page } from "@/components/ui/page";
 import { Segmented } from "@/components/ui/segmented";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { lazyView } from "@/lib/lazyView";
 import { inTauri } from "@/lib/platform";
 import type { Project, ProjectOverview } from "@/lib/types";
 import { useChats } from "@/stores/chats";
 import { type ProjectTab, useUi } from "@/stores/ui";
-import { FilesBrowser } from "./FilesBrowser";
 import { Instructions } from "./Instructions";
 import { LanguageBar } from "./LanguageBar";
 import { Overview } from "./Overview";
 import { ProjectHeader } from "./ProjectHeader";
 import { Tools } from "./Tools";
+
+const Workspace = lazyView(() => import("@/features/files/Workspace"), "Workspace");
 
 function useOverview(id: string) {
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
@@ -133,7 +135,14 @@ function Shown({ project }: { project: Project }) {
                 onRefresh={reload}
               />
             )}
-            {tab === "files" && <FilesBrowser project={project} />}
+            {tab === "files" && (
+              <Suspense fallback={null}>
+                <Workspace
+                  start={project.path}
+                  className="lit-2 h-[max(460px,calc(100vh-150px))] overflow-hidden rounded-card bg-well"
+                />
+              </Suspense>
+            )}
             {tab === "instructions" && <Instructions project={project} overview={overview} />}
             {tab === "tools" && <Tools project={project} overview={overview ?? undefined} />}
           </m.div>

@@ -8,7 +8,7 @@ use super::builder::MessageBuilder;
 use super::{
     RunCtx, background, checkpoint, checks, helpers, persist, set_status, undo, update_call,
 };
-use crate::domain::{RunStatus, ToolCall, ToolMeta, ToolStatus};
+use crate::domain::{RunStatus, ToolCall, ToolStatus};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::events::{AgentEvent, emit};
 use crate::tools::{self, Gate, Outcome, Prepared, fs::WritePlan};
@@ -397,15 +397,15 @@ async fn execute_one(
                 &shots,
             )
             .await;
-            checks::after_command(ctx, &plan.command, &changed).await;
+            let paths: Vec<_> = changed.iter().map(|c| c.path.clone()).collect();
+            checks::after_command(ctx, &plan.command, &paths).await;
             if let Ok(o) = &mut res
                 && !changed.is_empty()
             {
-                let names: Vec<String> = changed.iter().map(|p| ctx.roots.display(p)).collect();
+                let names: Vec<String> = paths.iter().map(|p| ctx.roots.display(p)).collect();
                 o.output.push_str(&undo::note(&names));
-                if let Some(ToolMeta::Command { changed, .. }) = &mut o.meta {
-                    *changed = Some(names.len() as u32);
-                }
+                let diffs = undo::diffs(&changed, |p| ctx.roots.display(p));
+                undo::put_in(&mut o.meta, changed.len(), diffs);
             }
             res
         }

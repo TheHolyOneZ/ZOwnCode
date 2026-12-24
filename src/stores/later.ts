@@ -1,13 +1,10 @@
-import { toast } from "sonner";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { errorMessage, ipc } from "@/lib/ipc";
-import { hasWork } from "@/lib/parts";
+import { ipc } from "@/lib/ipc";
 import { inTauri } from "@/lib/platform";
 import { resetTime } from "@/lib/resets";
 import type { Chat } from "@/lib/types";
 import { useChats } from "./chats";
-import { pausedRun } from "./workflows";
 
 const LOOK_EVERY = 10_000;
 const TOO_LATE = 24 * 3600_000;
@@ -35,20 +32,7 @@ export const useLater = create<LaterState>()(
 
 export async function goOn(chatId: string) {
   useLater.getState().cancel(chatId);
-  const chats = useChats.getState();
-  if (pausedRun(chatId)) return chats.resume(chatId);
-  let list = chats.messages[chatId];
-  if (!list) {
-    try {
-      list = await ipc.getMessages(chatId);
-    } catch (e) {
-      toast.error(errorMessage(e));
-      return;
-    }
-  }
-  const last = list.at(-1);
-  const started = last?.role === "assistant" && hasWork(last.parts);
-  await (started ? chats.resume(chatId) : chats.regenerate(chatId));
+  await useChats.getState().resume(chatId);
 }
 
 const busy = (c: Chat) => c.status === "running" || c.status === "waiting";

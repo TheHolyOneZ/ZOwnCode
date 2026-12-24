@@ -49,4 +49,14 @@ describe("drafts", () => {
     forget(["b"]);
     expect(texts("b")).toEqual([]);
   });
+
+  it("remembers which message should wait until everything is done", () => {
+    const { add, setLate } = useDrafts.getState();
+    const one = add("a", plain("one"));
+    add("a", plain("two"));
+    setLate("a", one.id, true);
+    expect(useDrafts.getState().queue.a.map((q) => !!q.late)).toEqual([true, false]);
+    setLate("a", one.id, false);
+    expect(useDrafts.getState().queue.a.some((q) => q.late)).toBe(false);
+  });
 });

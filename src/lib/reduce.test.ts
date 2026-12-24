@@ -103,4 +103,56 @@ describe("applyAgentEvent", () => {
     s = applyAgentEvent(applyAgentEvent(s, note("Summarizing")), note());
     expect(s.notices?.c1).toBeUndefined();
   });
+
+  it("puts a message sent while working between two steps", () => {
+    let s = applyAgentEvent(base(), {
+      type: "run_started",
+      chatId: "c1",
+      userMessage: msg("u", "user"),
+      assistantMessage: msg("a", "assistant"),
+    });
+    s = applyAgentEvent(s, { type: "text_delta", chatId: "c1", messageId: "a", text: "Step one" });
+    const more = (user: string, reply: string) =>
+      applyAgentEvent(s, {
+        type: "run_continued",
+        chatId: "c1",
+        userMessages: [msg(user, "user")],
+        assistantMessage: msg(reply, "assistant"),
+        taken: [user],
+      });
+    s = more("u2", "b");
+    s = more("u3", "c");
+    expect(s.messages.c1.map((m) => m.id)).toEqual(["u", "a", "u2", "u3", "c"]);
+    expect(s.chats[0].status).toBe("running");
+  });
+
+  it("carries on without touching what is there and forgets the error", () => {
+    let s = applyAgentEvent(base(), {
+      type: "message_saved",
+      chatId: "c1",
+      message: { ...msg("a", "assistant"), parts: [{ type: "text", text: "half done" }] },
+    });
+    s = applyAgentEvent(s, {
+      type: "run_finished",
+      chatId: "c1",
+      status: "error",
+      error: "You've hit your usage limit.",
+    });
+    s = applyAgentEvent(s, {
+      type: "run_continued",
+      chatId: "c1",
+      userMessages: [],
+      assistantMessage: msg("b", "assistant"),
+      taken: [],
+    });
+    expect(s.messages.c1.map((m) => m.id)).toEqual(["a", "b"]);
+    expect(s.errors.c1).toBeUndefined();
+  });
+
+  it("knows what a chat is watching until nothing is left", () => {
+    let s = applyAgentEvent(base(), { type: "watching", chatId: "c1", tasks: ["npm test"] });
+    expect(s.watching).toEqual({ c1: ["npm test"] });
+    s = applyAgentEvent(s, { type: "watching", chatId: "c1", tasks: [] });
+    expect(s.watching).toEqual({});
+  });
 });

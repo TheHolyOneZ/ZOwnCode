@@ -51,7 +51,8 @@ one turn.
 - Edit with edit_file (exact search and replace; include enough context to be unique), or apply_patch when several \
 files or places change together. Use write_file only for new files or full rewrites.
 - run_command runs in the project folder with the user's shell. For dev servers, watchers and other commands that \
-keep running, set background and follow them with the terminal tool. Stop what you no longer need.
+keep running, set background and follow them with the terminal tool. Stop what you no longer need. For a long build, \
+test or download you can also finish your reply after starting it: you are called again with its output when it ends.
 - Keep a short plan with todo_write for multi-step work and update it as you go.
 - Paths are relative to the first attached project unless absolute.";
 
@@ -313,6 +314,18 @@ pub fn step_text(part: &Part) -> Option<String> {
             "<workflow_step name=\"{title}\" number=\"{} of {total}\">\n{text}\n</workflow_step>",
             index + 1
         )),
+        Part::Tool { call } if call.name == "terminal" => {
+            let said = call.output.as_deref().unwrap_or_default().trim();
+            Some(format!(
+                "<background_command id=\"{}\" command=\"{}\" state=\"{}\">\n{}\n</background_command>\nThis \
+                 command, which you left running, has ended. Carry on with what you were waiting for. If nothing is \
+                 left to do, say how it went in a sentence or two.",
+                call.input["id"].as_str().unwrap_or_default(),
+                call.input["command"].as_str().unwrap_or_default(),
+                call.input["state"].as_str().unwrap_or("ended"),
+                if said.is_empty() { "(no output)" } else { said }
+            ))
+        }
         Part::Tool { call } => {
             let passed = matches!(
                 call.meta,
@@ -520,6 +533,7 @@ mod tests {
             exit_code: Some(1),
             changed: None,
             terminal: None,
+            files: None,
         });
         let list = [
             m(
