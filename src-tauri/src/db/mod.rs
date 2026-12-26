@@ -16,7 +16,8 @@ pub mod workflows;
 pub mod worktrees;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -39,6 +40,7 @@ pub struct Db {
     conn: Arc<Mutex<Connection>>,
     reader: Option<Mutex<Connection>>,
     saver: saver::Saver,
+    _tidy: Option<Tidy>,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -58,11 +60,11 @@ impl Db {
         reader.busy_timeout(Duration::from_secs(5))?;
         let conn = Arc::new(Mutex::new(conn));
         let saver = saver::Saver::start(&conn);
-        tidy_up(path.to_path_buf(), Arc::downgrade(&conn));
         Ok(Self {
             conn,
             reader: Some(Mutex::new(reader)),
             saver,
+            _tidy: Some(Tidy::start(path.to_path_buf())),
         })
     }
 
@@ -72,6 +74,7 @@ impl Db {
             conn: Arc::new(Mutex::new(Self::init(Connection::open_in_memory()?)?)),
             reader: None,
             saver: saver::Saver::default(),
+            _tidy: None,
         })
     }
 
@@ -92,25 +95,42 @@ impl Db {
     }
 }
 
-fn tidy_up(path: PathBuf, open: std::sync::Weak<Mutex<Connection>>) {
-    std::thread::spawn(move || {
-        let Ok(own) = Connection::open(&path) else {
-            return;
-        };
-        let _ = own.pragma_update(None, "wal_autocheckpoint", 0);
-        let log = path.with_extension("db-wal");
-        loop {
-            std::thread::sleep(TIDY_EVERY);
-            if open.strong_count() == 0 {
-                return;
-            }
-            let long = std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_PAGES as u64 * 4096);
-            if long && let Err(e) = own.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
-            {
-                log::debug!("the database log stays for now: {e}");
-            }
+struct Tidy {
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Tidy {
+    fn start(path: PathBuf) -> Self {
+        let (stop, stopped) = mpsc::channel();
+        Self {
+            stop: Some(stop),
+            thread: Some(std::thread::spawn(move || tidy_up(&path, &stopped))),
         }
-    });
+    }
+}
+
+impl Drop for Tidy {
+    fn drop(&mut self) {
+        self.stop = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn tidy_up(path: &Path, stopped: &mpsc::Receiver<()>) {
+    let Ok(own) = Connection::open(path) else {
+        return;
+    };
+    let _ = own.pragma_update(None, "wal_autocheckpoint", 0);
+    let log = path.with_extension("db-wal");
+    while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(TIDY_EVERY) {
+        let long = std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_PAGES as u64 * 4096);
+        if long && let Err(e) = own.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
+            log::debug!("the database log stays for now: {e}");
+        }
+    }
 }
 
 fn keep_copy(conn: &Connection, to: &Path) -> AppResult<()> {
