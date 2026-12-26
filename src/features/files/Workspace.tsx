@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Handle } from "@/components/ui/handle";
 import { Tip } from "@/components/ui/tooltip";
+import { useChangeCount } from "@/lib/changes";
 import { cn } from "@/lib/cn";
 import { modKey } from "@/lib/platform";
 import { useChats } from "@/stores/chats";
@@ -38,7 +39,7 @@ export function Workspace({
   const pane = useFiles((s) => s.pane);
   const doc = useFiles((s) => s.docs.find((d) => d.path === s.active));
   const version = useFiles((s) => s.version);
-  const bump = useChats((s) => (chatId ? (s.changes[chatId] ?? 0) : 0));
+  const bump = useChangeCount(chatId);
   const projectKey = useChats((s) =>
     (s.chats.find((c) => c.id === chatId)?.projectIds ?? s.draft.projectIds).join(),
   );

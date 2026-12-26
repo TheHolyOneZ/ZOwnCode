@@ -27,7 +27,8 @@ fn add(to: &mut Usage, more: &Usage) {
 
 impl Db {
     pub fn usage_slots(&self, since_ms: i64) -> AppResult<Vec<UsageSlot>> {
-        let conn = self.conn();
+        self.settle_messages();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT created_at / ?2 * ?2 AS slot, provider_id, COALESCE(model, '') AS name, COUNT(*),
                     SUM(json_extract(usage, '$.inputTokens')), SUM(json_extract(usage, '$.outputTokens')),

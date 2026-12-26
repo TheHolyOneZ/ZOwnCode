@@ -3,7 +3,7 @@ import Noise from "@/components/reactbits/Noise/Noise";
 import { usePrefersReducedMotion } from "@/hooks/useReducedMotion";
 import { useTween } from "@/hooks/useTween";
 import { useWindowState } from "@/hooks/useWindowFocus";
-import { isPointing } from "@/lib/calm";
+import { cancelBeat, isPointing, requestBeat } from "@/lib/calm";
 import type { Rgb } from "@/lib/colorMath";
 import type { RunStatus } from "@/lib/types";
 import { useGlobalActivity } from "@/stores/chats";
@@ -30,13 +30,6 @@ function useAuroraColors(status: RunStatus): [Rgb, Rgb] {
   const warm = useTween(MOOD[status].warm, 1400);
   const c1 = mixRgb(palette.aurora[0], palette.alert[0], warm);
   const c2 = mixRgb(palette.aurora[1], palette.alert[1], warm);
-  const key = `${c1.join(" ")}|${c2.join(" ")}`;
-  useEffect(() => {
-    const [a, b] = key.split("|");
-    const root = document.documentElement.style;
-    root.setProperty("--amb-1", a);
-    root.setProperty("--amb-2", b);
-  }, [key]);
   return [c1, c2];
 }
 
@@ -118,7 +111,7 @@ function GrainLayer() {
   );
 }
 
-const GLOW_STEP = 80;
+const GLOW_STEP = 75;
 const GLOW_TURN = 92_000;
 
 function Glow({ c1, c2 }: { c1: Rgb; c2: Rgb }) {
@@ -127,19 +120,24 @@ function Glow({ c1, c2 }: { c1: Rgb; c2: Rgb }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!visible || reduced) return;
-    const timer = setInterval(() => {
-      if (!box.current || isPointing()) return;
+    let beat = 0;
+    let last = 0;
+    const move = (now: number) => {
+      beat = requestBeat(move);
+      if (!box.current || isPointing() || now - last < GLOW_STEP) return;
+      last = now;
       const turn = (Date.now() % GLOW_TURN) / GLOW_TURN;
       const way = 0.5 - 0.5 * Math.cos(turn * Math.PI * 2);
       const up = Math.sin(way * Math.PI);
       box.current.style.transform = `translate3d(${(way * 36).toFixed(2)}%, ${(way * 2 - up * 7).toFixed(2)}%, 0) scale(${(1 + up * 0.1 - way * 0.04).toFixed(4)})`;
-    }, GLOW_STEP);
-    return () => clearInterval(timer);
+    };
+    beat = requestBeat(move);
+    return () => cancelBeat(beat);
   }, [visible, reduced]);
   return (
     <div
       ref={box}
-      className="absolute -bottom-[28%] left-[2%] h-[78%] w-[70%] rounded-full"
+      className="absolute -bottom-[28%] left-[2%] h-[78%] w-[70%] rounded-full will-change-transform"
       style={{
         background: `radial-gradient(closest-side, ${css(c1, 0.19)}, ${css(mixRgb(c1, c2, 0.4), 0.11)} 34%, ${css(mixRgb(c1, c2, 0.5), 0.045)} 64%, transparent)`,
       }}
@@ -147,7 +145,7 @@ function Glow({ c1, c2 }: { c1: Rgb; c2: Rgb }) {
   );
 }
 
-export function BackgroundFx() {
+export const BackgroundFx = memo(function BackgroundFx() {
   const effects = useUi((s) => s.effects);
   const status = useGlobalActivity();
   const [c1, c2] = useAuroraColors(status);
@@ -175,4 +173,4 @@ export function BackgroundFx() {
       {effects === "full" && <GrainLayer />}
     </div>
   );
-}
+});

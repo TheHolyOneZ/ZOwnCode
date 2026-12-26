@@ -91,7 +91,7 @@ fn clean(mut p: Project) -> AppResult<Project> {
     Ok(p)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_project(state: St<'_>, project: Project) -> AppResult<Project> {
     let project = clean(project)?;
     state.db.update_project(&project)?;
@@ -154,7 +154,7 @@ fn resolve(
     roots.resolve_read(if path.is_empty() { "." } else { path })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reveal_path(
     app: AppHandle,
     state: St<'_>,

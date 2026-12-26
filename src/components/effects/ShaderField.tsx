@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { tooSoon } from "@/lib/calm";
+import { cancelBeat, requestBeat } from "@/lib/calm";
 import type { Rgb } from "@/lib/colorMath";
 
 export type FieldKind = "stars" | "waves" | "mesh" | "horizon" | "rain";
@@ -247,12 +247,8 @@ export function ShaderField({
     const draw = (stamp: number) => {
       raf = 0;
       if (gone) return;
-      if (tooSoon(stamp, last)) {
-        raf = requestAnimationFrame(draw);
-        return;
-      }
       const s = now.current;
-      const dt = Math.min(0.05, Math.max(0, (stamp - last) / 1000));
+      const dt = Math.min(0.15, Math.max(0, (stamp - last) / 1000));
       last = stamp;
       time += dt * s.speed * 2;
       gl.viewport(0, 0, el.width, el.height);
@@ -265,12 +261,12 @@ export function ShaderField({
       gl.uniform3f(u.a, s.a[0] / 255, s.a[1] / 255, s.a[2] / 255);
       gl.uniform3f(u.b, s.b[0] / 255, s.b[1] / 255, s.b[2] / 255);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      if (s.speed > 0 && document.visibilityState === "visible") raf = requestAnimationFrame(draw);
+      if (s.speed > 0 && document.visibilityState === "visible") raf = requestBeat(draw);
     };
     const start = () => {
       if (raf || gone) return;
       last = performance.now();
-      raf = requestAnimationFrame(draw);
+      raf = requestBeat(draw);
     };
     const resize = () => {
       const scale = Math.min(window.devicePixelRatio || 1, 1.5) * SHARP[kind];
@@ -292,7 +288,7 @@ export function ShaderField({
     resize();
     return () => {
       gone = true;
-      cancelAnimationFrame(raf);
+      cancelBeat(raf);
       sizes.disconnect();
       el.removeEventListener("webglcontextlost", onLost);
       el.removeEventListener("webglcontextrestored", onBack);

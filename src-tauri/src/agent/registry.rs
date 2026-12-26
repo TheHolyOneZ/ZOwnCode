@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use tokio_util::sync::CancellationToken;
@@ -14,6 +14,7 @@ pub struct RunHandle {
 #[derive(Default)]
 pub struct RunRegistry {
     runs: Mutex<HashMap<String, RunHandle>>,
+    behind: Mutex<HashSet<String>>,
 }
 
 impl RunRegistry {
@@ -52,6 +53,22 @@ impl RunRegistry {
             .get(chat_id)
             .map(|r| r.status)
             .unwrap_or(RunStatus::Idle)
+    }
+
+    pub fn catch_up(&self, chat_id: &str) {
+        if self.busy(chat_id) {
+            self.behind
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(chat_id.to_string());
+        }
+    }
+
+    pub fn is_behind(&self, chat_id: &str) -> bool {
+        self.behind
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(chat_id)
     }
 
     pub fn active(&self) -> Vec<(String, RunStatus)> {

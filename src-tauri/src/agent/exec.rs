@@ -314,7 +314,7 @@ async fn execute_one(
         };
         set_status(ctx, RunStatus::Running);
         match decision {
-            Decision::Approve | Decision::Answer { .. } => {}
+            Decision::Approve | Decision::Answer { .. } | Decision::Answers { .. } => {}
             Decision::AlwaysAllow => {
                 if let Prepared::Command(p) = &prepared {
                     let prefix = tools::command_prefix(&p.command);

@@ -136,14 +136,14 @@ pub async fn media_install(
     state.db.set_setting(super::local::FOLDER, &folder)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_remove(app: AppHandle, state: St<'_>, id: String) -> AppResult<()> {
     studio::remove(&state.db, &id)?;
     emit(&app, AgentEvent::ModelsChanged {});
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_model_reveal(app: AppHandle, state: St<'_>, id: String) -> AppResult<()> {
     let model = studio::find(&state.db, &id)?;
     model.check()?;
@@ -163,12 +163,12 @@ pub async fn media_read(state: St<'_>, file: String) -> AppResult<tauri::ipc::Re
     Ok(tauri::ipc::Response::new(tokio::fs::read(path).await?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_reveal(app: AppHandle, state: St<'_>, file: String) -> AppResult<()> {
     show(&app, &media::path_of(&state, &file)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_open(app: AppHandle, state: St<'_>, file: String) -> AppResult<()> {
     let path = media::path_of(&state, &file)?;
     app.opener()

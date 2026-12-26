@@ -34,7 +34,8 @@ import { useDesktop } from "@/stores/desktop";
 import { useTerminalLook } from "@/stores/terminalLook";
 import { groupOf, MAX_SPLIT, nameOfTerminal, scopeOf, useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
-import { addToMessage, screens, TerminalScreen } from "./TerminalScreen";
+import { screenOf } from "./session";
+import { addToMessage, TerminalScreen } from "./TerminalScreen";
 
 const TOOLBAR = 38;
 const FOOTER = 32;
@@ -88,13 +89,10 @@ export function TerminalTab() {
     if (panes.length >= MAX_SPLIT) return void toast.info("Four next to each other is the most.");
     void open(chat?.id, projectId, cells(panes.length + 1), { beside: current.id });
   };
-  const find = () => {
-    const el = screens.get(current?.id ?? "")?.term.element?.parentElement;
-    el?.dispatchEvent(new Event("zown:find"));
-  };
+  const find = () => screenOf(current?.id)?.find();
 
   const more = (): Actions => {
-    const s = current && screens.get(current.id);
+    const s = screenOf(current?.id);
     if (!s || !current) return [];
     return [
       {

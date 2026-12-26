@@ -20,12 +20,12 @@ pub struct ApprovalRule {
     pub project_name: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_approval_rules(state: St<'_>) -> AppResult<Vec<ApprovalRule>> {
     state.db.list_approval_rules()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_approval_rule(state: St<'_>, id: String) -> AppResult<()> {
     state.db.delete_approval_rule(&id)
 }
@@ -35,7 +35,7 @@ pub fn list_archived_chats(state: St<'_>) -> AppResult<Vec<Chat>> {
     state.db.list_archived_chats()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unarchive_chat(state: St<'_>, id: String) -> AppResult<Chat> {
     state.db.unarchive_chat(&id)?;
     state.db.get_chat(&id)
@@ -46,7 +46,7 @@ pub fn data_dir(state: St<'_>) -> String {
     state.data_dir.to_string_lossy().into_owned()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_data_dir(app: AppHandle, state: St<'_>) -> AppResult<()> {
     app.opener()
         .open_path(state.data_dir.to_string_lossy(), None::<&str>)

@@ -1,16 +1,29 @@
 import { SquareArrowOutUpRight } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Tip } from "@/components/ui/tooltip";
 import { openFromChat } from "@/features/files/FileLink";
 import { cn } from "@/lib/cn";
-import { clipped, type Edit, isCutShort } from "@/lib/edits";
+import { clipped, type Edit, editsOf, isCutShort } from "@/lib/edits";
 import { basename, dirname } from "@/lib/format";
+import type { ToolCall } from "@/lib/types";
 import { DiffLines } from "./DiffView";
+import { MessageCtx } from "./PlanCard";
 import { Delta } from "./ToolCalls";
+import { wholeCall } from "./useWhole";
 
 const FEW = 4;
 
-export function Edits({ edits, count, named }: { edits: Edit[]; count?: number; named: boolean }) {
+export function Edits({
+  call,
+  edits,
+  count,
+  named,
+}: {
+  call: ToolCall;
+  edits: Edit[];
+  count?: number;
+  named: boolean;
+}) {
   const [all, setAll] = useState(false);
   const shown = all ? edits : edits.slice(0, FEW);
   const hidden = edits.length - shown.length;
@@ -18,7 +31,7 @@ export function Edits({ edits, count, named }: { edits: Edit[]; count?: number; 
   return (
     <div className="flex flex-col gap-1.5 pt-0.5 pb-1.5">
       {shown.map((e) => (
-        <EditCard key={e.path} edit={e} named={named} />
+        <EditCard key={e.path} call={call} edit={e} named={named} />
       ))}
       {hidden > 0 && (
         <button
@@ -39,12 +52,23 @@ export function Edits({ edits, count, named }: { edits: Edit[]; count?: number; 
   );
 }
 
-function EditCard({ edit, named }: { edit: Edit; named: boolean }) {
+function EditCard({ call, edit: shown, named }: { call: ToolCall; edit: Edit; named: boolean }) {
+  const messageId = useContext(MessageCtx)?.messageId;
+  const [whole, setWhole] = useState<Edit>();
+  const edit = whole ?? shown;
   const { path, note, added, removed, lines } = edit;
+  const missing = !!call.cut && !whole && isCutShort(shown);
   const [open, setOpen] = useState(false);
+  const toggle = async () => {
+    if (!open && missing && messageId) {
+      const full = await wholeCall(messageId, call).catch(() => undefined);
+      setWhole(full && editsOf(full).find((e) => e.path === path));
+    }
+    setOpen(!open);
+  };
   const short = useMemo(() => clipped(lines), [lines]);
-  const more = short.length < lines.length;
-  const cut = isCutShort(edit);
+  const more = missing || short.length < lines.length;
+  const cut = !missing && isCutShort(edit);
   const line = lines.find((l) => l.kind === "add")?.newNo;
   const dir = dirname(path);
   const openFile = (
@@ -105,12 +129,14 @@ function EditCard({ edit, named }: { edit: Edit; named: boolean }) {
             <button
               type="button"
               aria-expanded={open}
-              onClick={() => setOpen((o) => !o)}
+              onClick={() => void toggle()}
               className="transition-colors hover:text-fg"
             >
               {open
                 ? "Show less"
-                : `Show all ${lines.filter((l) => l.kind !== "hunk").length} lines`}
+                : missing
+                  ? "Show the whole change"
+                  : `Show all ${lines.filter((l) => l.kind !== "hunk").length} lines`}
             </button>
           )}
           {cut && (open || !more) && (

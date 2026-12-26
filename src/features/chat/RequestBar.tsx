@@ -3,6 +3,17 @@ import { type RefObject, useEffect, useState } from "react";
 import { Tip } from "@/components/ui/tooltip";
 
 const HEIGHT = 36;
+const LOOK_MS = 90;
+
+export const SHOW_ASK = "zown:show-ask";
+
+const hiddenAsk = (el: HTMLElement) =>
+  el.querySelector<HTMLElement>("[data-hidden-ask]") ?? undefined;
+
+function bringBack(el: HTMLElement, id: string) {
+  window.dispatchEvent(new CustomEvent(SHOW_ASK, { detail: id }));
+  return el.querySelector<HTMLElement>(`[data-ask="${id}"]`);
+}
 
 export function toEnd(el: HTMLElement | null) {
   el?.scrollTo({ top: el.scrollHeight });
@@ -22,11 +33,12 @@ export function RequestBar({ scroller }: { scroller: RefObject<HTMLElement | nul
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
-      frame = 0;
+      timer = undefined;
       const edge = el.getBoundingClientRect().top;
-      let found: HTMLElement | undefined;
+      const hidden = hiddenAsk(el);
+      let found = hidden;
       for (const ask of asks(el)) {
         const box = ask.getBoundingClientRect();
         if (box.bottom < edge + 8) found = ask;
@@ -37,14 +49,15 @@ export function RequestBar({ scroller }: { scroller: RefObject<HTMLElement | nul
       }
       setAbove((now) => {
         if (!found) return null;
-        const id = found.dataset.ask ?? "";
+        const id = found.dataset.ask ?? found.dataset.hiddenAsk ?? "";
         if (now?.id === id) return now;
+        if (found === hidden) return { id, text: found.dataset.hiddenWords ?? "" };
         const words = found.querySelector("[data-words]") ?? found;
         return { id, text: (words.textContent ?? "").slice(0, 240) };
       });
     };
     const soon = () => {
-      if (!frame) frame = requestAnimationFrame(look);
+      timer ??= setTimeout(look, LOOK_MS);
     };
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -57,9 +70,11 @@ export function RequestBar({ scroller }: { scroller: RefObject<HTMLElement | nul
       e.preventDefault();
       const edge = el.getBoundingClientRect().top + 16;
       const list = asks(el);
+      const earlier = hiddenAsk(el)?.dataset.hiddenAsk;
       const next =
         e.key === "ArrowUp"
-          ? list.findLast((a) => a.getBoundingClientRect().top < edge - 2)
+          ? (list.findLast((a) => a.getBoundingClientRect().top < edge - 2) ??
+            (earlier ? bringBack(el, earlier) : null))
           : list.find((a) => a.getBoundingClientRect().top > edge + 2);
       if (next) toAsk(el, next);
       else if (e.key === "ArrowDown") toEnd(el);
@@ -70,7 +85,7 @@ export function RequestBar({ scroller }: { scroller: RefObject<HTMLElement | nul
     el.addEventListener("scroll", soon, { passive: true });
     window.addEventListener("keydown", onKey);
     return () => {
-      cancelAnimationFrame(frame);
+      clearTimeout(timer);
       sizes.disconnect();
       el.removeEventListener("scroll", soon);
       window.removeEventListener("keydown", onKey);
@@ -92,8 +107,10 @@ export function RequestBar({ scroller }: { scroller: RefObject<HTMLElement | nul
           type="button"
           onClick={() => {
             const el = scroller.current;
-            const ask = el?.querySelector<HTMLElement>(`[data-ask="${above.id}"]`);
-            if (el && ask) toAsk(el, ask);
+            if (!el) return;
+            const ask =
+              el.querySelector<HTMLElement>(`[data-ask="${above.id}"]`) ?? bringBack(el, above.id);
+            if (ask) toAsk(el, ask);
           }}
           className="group/ask mx-auto flex h-9 w-full max-w-(--col) items-center gap-2 px-10 text-left text-ui text-fg-2 hover:text-fg"
         >

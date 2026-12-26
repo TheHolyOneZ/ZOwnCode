@@ -50,6 +50,20 @@ const fail = (e: unknown) => {
 
 let started = false;
 
+const ASKED_FOR_MS = 2500;
+let asked = Number.NEGATIVE_INFINITY;
+
+export const wantTerminal = () => {
+  asked = performance.now();
+};
+
+export function mayFocus(): boolean {
+  if (performance.now() - asked < ASKED_FOR_MS) return true;
+  const el = document.activeElement as HTMLElement | null;
+  if (!el || el.closest(".xterm")) return true;
+  return !el.matches("input, textarea, [contenteditable='true']");
+}
+
 export const useTerminals = create<TerminalsState>()((set, get) => ({
   list: [],
   shown: {},
@@ -75,6 +89,7 @@ export const useTerminals = create<TerminalsState>()((set, get) => ({
         ? (get().folders[beside] ?? get().list.find((t) => t.id === beside)?.cwd)
         : undefined;
       const t = await ipc.openTerminal({ chatId, projectId, cwd, shell, ...cells });
+      wantTerminal();
       if (beside) set((s) => ({ groups: joined(s.groups, beside, t.id) }));
       get().show(t);
     } catch (e) {
@@ -104,6 +119,7 @@ export const useTerminals = create<TerminalsState>()((set, get) => ({
       return;
     }
     get().show(t);
+    wantTerminal();
     useUi.getState().showPanel("terminal");
   },
 

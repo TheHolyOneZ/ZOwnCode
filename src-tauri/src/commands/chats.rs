@@ -6,7 +6,7 @@ use super::St;
 use crate::agent::{self, DEFAULT_TITLE, UserInput};
 use crate::domain::{
     ApprovalMode, ArchitectConfig, Chat, ChatMode, Effort, Message, ModelRef, Part, PlanStatus,
-    RunStatus, ToolMeta,
+    RunStatus, ToolCall, ToolMeta,
 };
 use crate::error::AppError;
 use crate::error::AppResult;
@@ -74,7 +74,7 @@ pub async fn create_chat(state: St<'_>, input: NewChat) -> AppResult<Chat> {
     Ok(chat)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_chat(state: St<'_>, chat: Chat) -> AppResult<Chat> {
     state.db.update_chat(&chat)?;
     let mut c = state.db.get_chat(&chat.id)?;
@@ -115,7 +115,7 @@ pub async fn delete_chats(
     Ok(kept)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archive_chats(app: AppHandle, state: St<'_>, ids: Vec<String>) -> AppResult<()> {
     for id in &ids {
         state.runs.cancel(id);
@@ -126,7 +126,7 @@ pub fn archive_chats(app: AppHandle, state: St<'_>, ids: Vec<String>) -> AppResu
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unarchive_chats(state: St<'_>, ids: Vec<String>) -> AppResult<()> {
     for id in &ids {
         state.db.unarchive_chat(id)?;
@@ -134,12 +134,12 @@ pub fn unarchive_chats(state: St<'_>, ids: Vec<String>) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn empty_chat_ids(state: St<'_>) -> AppResult<Vec<String>> {
     state.db.empty_chat_ids()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archive_chat(state: St<'_>, id: String) -> AppResult<()> {
     state.db.archive_chat(&id)
 }
@@ -150,7 +150,37 @@ pub fn get_messages(state: St<'_>, chat_id: String) -> AppResult<Vec<Message>> {
     if state.runs.status(&chat_id) == RunStatus::Idle {
         messages.iter_mut().for_each(crate::db::runs::settle);
     }
+    messages.iter_mut().for_each(crate::light::message);
     Ok(messages)
+}
+
+#[tauri::command]
+pub fn catch_up(state: St<'_>, chat_id: String) {
+    state.runs.catch_up(&chat_id);
+}
+
+#[tauri::command(async)]
+pub fn whole_call(state: St<'_>, message_id: String, call_id: String) -> AppResult<ToolCall> {
+    state
+        .db
+        .message(&message_id)?
+        .parts
+        .into_iter()
+        .find_map(|p| match p {
+            Part::Tool { call } if call.id == call_id => Some(call),
+            _ => None,
+        })
+        .ok_or_else(|| AppError::not_found("That step is no longer in this chat."))
+}
+
+#[tauri::command(async)]
+pub fn message_picture(state: St<'_>, message_id: String, index: usize) -> AppResult<String> {
+    match state.db.message(&message_id)?.parts.into_iter().nth(index) {
+        Some(Part::Image {
+            media_type, data, ..
+        }) => Ok(format!("data:{media_type};base64,{data}")),
+        _ => Err(AppError::not_found("That image is no longer in this chat.")),
+    }
 }
 
 #[tauri::command(async)]
@@ -415,7 +445,7 @@ pub fn call_back(state: St<'_>, chat_id: String, id: String) {
     state.inbox.call_back(&chat_id, &id);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn watched_chats(state: St<'_>) -> AppResult<std::collections::HashMap<String, Vec<String>>> {
     Ok(state
         .db

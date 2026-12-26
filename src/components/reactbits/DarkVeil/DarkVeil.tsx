@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type HTMLAttributes } from 'react';
-import { tooSoon } from '@/lib/calm';
+import { cancelBeat, requestBeat } from '@/lib/calm';
 
 export interface DarkVeilProps extends HTMLAttributes<HTMLDivElement> {
   color?: string;
@@ -468,12 +468,8 @@ export const DarkVeil = ({
     const frame = (now: number) => {
       raf = 0;
       if (!visible || document.hidden) return;
-      if (last && tooSoon(now, last)) {
-        raf = requestAnimationFrame(frame);
-        return;
-      }
       const s = settingsRef.current;
-      const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
+      const dt = last ? Math.min(0.15, (now - last) / 1000) : 1 / 60;
       last = now;
       const moving = !s.paused && !reduce;
       if (moving) state.clock += dt * s.speed;
@@ -509,12 +505,12 @@ export const DarkVeil = ({
         Math.abs(state.dragX) + Math.abs(state.dragY) > 0.05 ||
         Math.abs(pointer.x - state.x) + Math.abs(pointer.y - state.y) > 0.3 ||
         Math.abs(lightGoalX - state.lightX) + Math.abs(lightGoalY - state.lightY) > 0.0005;
-      if (moving || settling) raf = requestAnimationFrame(frame);
+      if (moving || settling) raf = requestBeat(frame);
       else last = 0;
     };
 
     const wake = () => {
-      if (!raf && visible && !document.hidden) raf = requestAnimationFrame(frame);
+      if (!raf && visible && !document.hidden) raf = requestBeat(frame);
     };
 
     const resize = () => {
@@ -584,7 +580,7 @@ export const DarkVeil = ({
     };
 
     return () => {
-      cancelAnimationFrame(raf);
+      cancelBeat(raf);
       wakeRef.current = null;
       resizeObserver.disconnect();
       intersection.disconnect();

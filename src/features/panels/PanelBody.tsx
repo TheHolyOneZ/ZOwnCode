@@ -1,4 +1,4 @@
-import { Suspense, useEffect } from "react";
+import { memo, Suspense, useEffect } from "react";
 import { Limits } from "@/features/cockpit/Limits";
 import { Idle, Run } from "@/features/cockpit/Run";
 import { type PanelId, placeOf } from "@/lib/arrange";
@@ -15,9 +15,9 @@ import { PlanPanel } from "./PlanPanel";
 const Workspace = lazyView(() => import("../files/Workspace"), "Workspace");
 const TerminalTab = lazyView(() => import("../terminal/TerminalTab"), "TerminalTab");
 
-export function PanelBody({ id }: { id: PanelId }) {
+export const PanelBody = memo(function PanelBody({ id }: { id: PanelId }) {
   return <Suspense fallback={<LoadingRows />}>{bodyOf(id)}</Suspense>;
-}
+});
 
 function bodyOf(id: PanelId) {
   switch (id) {

@@ -3,7 +3,7 @@ use crate::agent::helpers::SETTING;
 use crate::domain::ModelRef;
 use crate::error::AppResult;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn helper_model(state: St<'_>) -> AppResult<Option<ModelRef>> {
     Ok(state.db.get_setting::<Option<ModelRef>>(SETTING)?.flatten())
 }

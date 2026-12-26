@@ -39,7 +39,7 @@ pub struct Active {
 
 impl Db {
     pub fn list_kits(&self) -> AppResult<Vec<Kit>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM kits ORDER BY name COLLATE NOCASE"
         ))?;
@@ -77,7 +77,7 @@ impl Db {
     }
 
     pub fn project_kits(&self, project_id: &str) -> AppResult<Vec<String>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare("SELECT kit_id FROM project_kits WHERE project_id = ?1")?;
         let rows = stmt.query_map([project_id], |r| r.get::<_, String>(0))?;
         Ok(rows.filter_map(Result::ok).collect())

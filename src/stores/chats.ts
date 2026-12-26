@@ -2,7 +2,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { createEventQueue } from "@/lib/eventQueue";
-import { errorMessage, ipc, onAgentEvent } from "@/lib/ipc";
+import { errorMessage, ipc, onAgentEvents } from "@/lib/ipc";
+import { keepList } from "@/lib/keep";
 import { findModel } from "@/lib/models";
 import { inTauri } from "@/lib/platform";
 import { applyAgentEvents } from "@/lib/reduce";
@@ -109,6 +110,18 @@ function pickModel(models: ModelInfo[], preferred: ModelRef | null): ModelRef | 
 
 const page = globalThis as { __zowncodeUnlisten?: () => void };
 
+const turns = new Map<string, Promise<unknown>>();
+
+function inTurn<T>(id: string, run: () => Promise<T>): Promise<T> {
+  const next = (turns.get(id) ?? Promise.resolve()).then(run, run);
+  turns.set(id, next);
+  const done = () => {
+    if (turns.get(id) === next) turns.delete(id);
+  };
+  next.then(done, done);
+  return next;
+}
+
 interface Attached {
   images: ImageInput[];
   files: FileInput[];
@@ -167,7 +180,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
       defaultModel: model,
       draft: { ...get().draft, model, approvalMode, ownCopy },
     });
-    const unlisten = await onAgentEvent(handleAgentEvent);
+    const unlisten = await onAgentEvents((list) => list.forEach(handleAgentEvent));
     const previous = page.__zowncodeUnlisten;
     page.__zowncodeUnlisten = unlisten;
     previous?.();
@@ -188,7 +201,11 @@ export const useChats = create<ChatsState>()((set, get) => ({
     if (id && inTauri && !get().messages[id]) {
       ipc
         .getMessages(id)
-        .then((list) => set((s) => ({ messages: { ...s.messages, [id]: list } })))
+        .then((list) => {
+          set((s) => ({ messages: { ...s.messages, [id]: keepList(s.messages[id], list) } }));
+          const status = get().chats.find((c) => c.id === id)?.status;
+          if (status === "running" || status === "waiting") void ipc.catchUp(id).catch(() => {});
+        })
         .catch((e) => toast.error(errorMessage(e)));
     }
   },
@@ -390,7 +407,8 @@ export const useChats = create<ChatsState>()((set, get) => ({
           const context = { ...s.context };
           delete errors[chatId];
           delete context[chatId];
-          return { messages: { ...s.messages, [chatId]: list }, errors, context };
+          const messages = { ...s.messages, [chatId]: keepList(s.messages[chatId], list) };
+          return { messages, errors, context };
         });
         const drafts = useDrafts.getState();
         if (asked && !drafts.text[chatId]?.trim()) drafts.setText(chatId, asked);
@@ -422,7 +440,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
     set((s) => ({ chats: s.chats.map((c) => (c.id === id ? next : c)) }));
     if (!inTauri) return;
     try {
-      const saved = await ipc.updateChat(next);
+      const saved = await inTurn(id, () => ipc.updateChat(next));
       set((s) => ({
         chats: s.chats.map((c) => (c.id === id ? { ...saved, status: c.status } : c)),
       }));
@@ -580,7 +598,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
     set((s) => ({ projects: s.projects.map((p) => (p.id === id ? next : p)) }));
     if (!inTauri) return;
     try {
-      const saved = await ipc.updateProject(next);
+      const saved = await inTurn(id, () => ipc.updateProject(next));
       set((s) => ({ projects: s.projects.map((p) => (p.id === id ? saved : p)) }));
     } catch (e) {
       set((s) => ({ projects: s.projects.map((p) => (p.id === id ? before : p)) }));

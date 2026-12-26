@@ -52,7 +52,7 @@ import {
   useUi,
 } from "@/stores/ui";
 
-export function Sidebar() {
+export const Sidebar = memo(function Sidebar() {
   const collapsed = useSidebarCollapsed();
   return (
     <aside
@@ -65,12 +65,12 @@ export function Sidebar() {
       {collapsed ? <Rail /> : <Expanded />}
     </aside>
   );
-}
+});
 
 const setWidth = (px: number) =>
   document.documentElement.style.setProperty("--sidebar-w", `${px}px`);
 
-export function SidebarLine({ right }: { right: boolean }) {
+export const SidebarLine = memo(function SidebarLine({ right }: { right: boolean }) {
   const width = useUi((s) => s.sidebarWidth);
   const collapsed = useSidebarCollapsed();
   const { setSidebarWidth } = useUi.getState();
@@ -97,7 +97,7 @@ export function SidebarLine({ right }: { right: boolean }) {
       />
     </div>
   );
-}
+});
 
 function walkRows(e: React.KeyboardEvent<HTMLElement>) {
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];

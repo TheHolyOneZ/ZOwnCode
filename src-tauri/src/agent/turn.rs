@@ -5,7 +5,7 @@ use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::builder::MessageBuilder;
-use super::{checkpoint, save, update_call};
+use super::{checkpoint, keep, save, update_call};
 use crate::domain::{ProviderKind, ToolStatus, Usage};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::events::{AgentEvent, emit};
@@ -130,6 +130,27 @@ pub(crate) fn on_event(
     b: &mut MessageBuilder,
     ev: StreamEvent,
 ) -> Option<StopReason> {
+    let stop = apply(state, app, provider_id, model_id, b, ev);
+    if state.runs.is_behind(&b.msg.chat_id) {
+        emit(
+            app,
+            AgentEvent::MessageSaved {
+                chat_id: b.msg.chat_id.clone(),
+                message: b.msg.clone(),
+            },
+        );
+    }
+    stop
+}
+
+fn apply(
+    state: &AppState,
+    app: &AppHandle,
+    provider_id: &str,
+    model_id: &str,
+    b: &mut MessageBuilder,
+    ev: StreamEvent,
+) -> Option<StopReason> {
     let chat_id = b.msg.chat_id.clone();
     let msg_id = b.msg.id.clone();
     match ev {
@@ -210,6 +231,7 @@ pub(crate) fn on_event(
                     },
                 );
             }
+            keep(state, b);
         }
         StreamEvent::Usage(u) => {
             let context_tokens = u.context_tokens.unwrap_or(

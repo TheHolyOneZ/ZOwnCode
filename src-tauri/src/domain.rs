@@ -466,6 +466,9 @@ pub enum ToolMeta {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
     },
+    Questions {
+        list: Vec<AskedQuestion>,
+    },
     Memory {
         id: String,
         content: String,
@@ -475,6 +478,21 @@ pub enum ToolMeta {
         project_id: Option<String>,
         action: MemoryAction,
     },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AskedQuestion {
+    pub question: String,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    pub options: Vec<QuestionOption>,
+    pub multiple: bool,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -593,6 +611,9 @@ pub struct ToolCall {
     #[ts(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opaque: Option<Value>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -759,6 +780,9 @@ pub enum Part {
         #[ts(optional)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cut: Option<bool>,
     },
     File {
         path: String,

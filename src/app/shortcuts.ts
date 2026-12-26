@@ -5,6 +5,7 @@ import { useChats } from "@/stores/chats";
 import { focusComposer } from "@/stores/desktop";
 import { showFiles } from "@/stores/files";
 import { openStudio } from "@/stores/media";
+import { wantTerminal } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
 
 const NUMBERS = PANELS.map((_, i) => String(i + 1));
@@ -12,6 +13,7 @@ export const IN_TERMINAL = new Set(["`", "j", ...NUMBERS]);
 
 function openOrClose(id: PanelId) {
   const ui = useUi.getState();
+  if (id === "terminal") wantTerminal();
   if (ui.view === "chat") return ui.togglePanel(id);
   ui.setView("chat");
   ui.showPanel(id);

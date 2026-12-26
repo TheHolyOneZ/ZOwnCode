@@ -13,7 +13,9 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Portions } from "@/components/ui/portions";
 import { Tip } from "@/components/ui/tooltip";
+import { changedFiles, forgetChangedFiles, useChangeCount } from "@/lib/changes";
 import { cn } from "@/lib/cn";
 import { basename, dirname } from "@/lib/format";
 import { errorMessage, ipc } from "@/lib/ipc";
@@ -65,28 +67,30 @@ export function ChangesPanel() {
 }
 
 function useChanges(chatId: string) {
-  const bump = useChats((s) => s.changes[chatId] ?? 0);
+  const bump = useChangeCount(chatId);
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
-  const reload = useCallback(() => {
+  const load = useCallback(() => {
     if (!inTauri) {
       setFiles([]);
       return;
     }
-    ipc
-      .listChanges(chatId)
+    changedFiles(chatId, bump)
       .then(setFiles)
       .catch((e) => {
         setFiles([]);
         toast.error(errorMessage(e));
       });
-  }, [chatId]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch when the agent touches files
-  useEffect(reload, [reload, bump]);
+  }, [chatId, bump]);
+  useEffect(load, [load]);
+  const reload = () => {
+    forgetChangedFiles();
+    load();
+  };
   return { files, reload };
 }
 
 function useHits(chatId: string, query: string): Map<string, ChangeHits> | null {
-  const bump = useChats((s) => s.changes[chatId] ?? 0);
+  const bump = useChangeCount(chatId);
   const [found, setFound] = useState<Map<string, ChangeHits> | null>(null);
   const q = query.trim();
   // biome-ignore lint/correctness/useExhaustiveDependencies: search again when files change
@@ -236,49 +240,51 @@ function ChangesTab({
         <p className="px-1.5 py-3 text-ui text-fg-3">No changed file or line has “{q}” in it.</p>
       )}
       <div className="flex flex-col gap-px">
-        {listed.map((c) => (
-          <div key={c.path}>
-            <div className="group relative flex h-8 items-center rounded-ctl px-1.5 transition-colors hover:bg-glass">
-              <button
-                type="button"
-                onClick={() => onOpen(c)}
-                title={c.display}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-              >
-                {c.status === "created" ? (
-                  <FilePlus2 className="size-4 shrink-0 text-mint" strokeWidth={1.7} />
-                ) : (
-                  <FileCode2 className="size-4 shrink-0 text-fg-4" strokeWidth={1.7} />
-                )}
-                <span className="min-w-0 flex-1 truncate text-ui">
-                  <span className="text-fg">{basename(c.display)}</span>
-                  <span className="ml-1.5 text-2xs text-fg-4">{dirname(c.display)}</span>
-                </span>
-                {committed.has(c.path) && (
-                  <span className="shrink-0 text-2xs text-fg-4 group-focus-within:invisible group-hover:invisible">
-                    Committed
-                  </span>
-                )}
-                <Delta
-                  added={c.added}
-                  removed={c.removed}
-                  className="group-focus-within:invisible group-hover:invisible"
-                />
-              </button>
-              <Tip label={c.status === "created" ? "Delete this new file" : "Revert file"}>
+        <Portions key={`${chatId} ${q}`} items={listed}>
+          {(c) => (
+            <div key={c.path}>
+              <div className="group relative flex h-8 items-center rounded-ctl px-1.5 transition-colors hover:bg-glass">
                 <button
                   type="button"
-                  aria-label="Revert file"
-                  onClick={() => revertFile(c)}
-                  className="absolute top-1 right-1 grid size-6 place-items-center rounded-[4px] text-fg-4 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-glass-2 hover:text-fg focus-visible:opacity-100"
+                  onClick={() => onOpen(c)}
+                  title={c.display}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
-                  <Undo2 className="size-3.5" />
+                  {c.status === "created" ? (
+                    <FilePlus2 className="size-4 shrink-0 text-mint" strokeWidth={1.7} />
+                  ) : (
+                    <FileCode2 className="size-4 shrink-0 text-fg-4" strokeWidth={1.7} />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-ui">
+                    <span className="text-fg">{basename(c.display)}</span>
+                    <span className="ml-1.5 text-2xs text-fg-4">{dirname(c.display)}</span>
+                  </span>
+                  {committed.has(c.path) && (
+                    <span className="shrink-0 text-2xs text-fg-4 group-focus-within:invisible group-hover:invisible">
+                      Committed
+                    </span>
+                  )}
+                  <Delta
+                    added={c.added}
+                    removed={c.removed}
+                    className="group-focus-within:invisible group-hover:invisible"
+                  />
                 </button>
-              </Tip>
+                <Tip label={c.status === "created" ? "Delete this new file" : "Revert file"}>
+                  <button
+                    type="button"
+                    aria-label="Revert file"
+                    onClick={() => revertFile(c)}
+                    className="absolute top-1 right-1 grid size-6 place-items-center rounded-[4px] text-fg-4 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-glass-2 hover:text-fg focus-visible:opacity-100"
+                  >
+                    <Undo2 className="size-3.5" />
+                  </button>
+                </Tip>
+              </div>
+              <HitLines hits={hits?.get(c.path)} query={q} onOpen={() => onOpen(c)} />
             </div>
-            <HitLines hits={hits?.get(c.path)} query={q} onOpen={() => onOpen(c)} />
-          </div>
-        ))}
+          )}
+        </Portions>
       </div>
       {repos.some((r) => r.open.length > 0) && !["running", "waiting"].includes(chat.status) && (
         <div className="mt-3 flex flex-col gap-2">

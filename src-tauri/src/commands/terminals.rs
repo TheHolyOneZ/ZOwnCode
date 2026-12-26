@@ -8,7 +8,7 @@ use super::St;
 use crate::desktop::Desktop;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
-use crate::terminals::{Start, TerminalInfo, known_shell};
+use crate::terminals::{Attached, Start, TerminalInfo, known_shell};
 
 fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -109,14 +109,15 @@ pub async fn attach_terminal(
     state: St<'_>,
     id: String,
     view: u32,
+    after: Option<u64>,
     output: Channel<InvokeResponseBody>,
-) -> AppResult<u64> {
-    state.terminals.attach(&id, view, output)
+) -> AppResult<Attached> {
+    state.terminals.attach(&id, view, after, output)
 }
 
 #[tauri::command]
-pub fn detach_terminal(state: St<'_>, id: String, view: u32, seen: u64) {
-    state.terminals.detach(&id, view, seen);
+pub fn detach_terminal(state: St<'_>, id: String, view: u32, seen: u64) -> Option<u64> {
+    state.terminals.detach(&id, view, seen)
 }
 
 #[tauri::command]
@@ -134,7 +135,7 @@ pub fn resize_terminal(state: St<'_>, id: String, cols: u16, rows: u16) {
     state.terminals.resize(&id, cols, rows);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stop_terminal(state: St<'_>, id: String) -> AppResult<()> {
     let t = state.terminals.get(&id)?;
     t.hush();
@@ -142,7 +143,7 @@ pub fn stop_terminal(state: St<'_>, id: String) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn close_terminal(app: AppHandle, state: St<'_>, id: String) {
     state.terminals.close(&app, &id);
 }

@@ -961,7 +961,7 @@ impl Run<'_, '_> {
         for (i, (path, before)) in changed.enumerate() {
             self.record(b, &format!("{id}:{}", i + 1), path, before);
         }
-        save(self.n.state, self.n.app, b);
+        keep(self.n.state, b);
     }
 
     fn note_unasked(&self, id: &str, call: &Value, look: &Look, touched: &[PathBuf]) {
@@ -1208,7 +1208,7 @@ impl Run<'_, '_> {
                     c.status = ToolStatus::Denied;
                     c.error = Some(said);
                 });
-                save(self.n.state, self.n.app, b);
+                keep(self.n.state, b);
                 no
             }
             d => {
@@ -1229,7 +1229,7 @@ impl Run<'_, '_> {
                 let theirs = always && host.is_none() && (look.command.is_none() || look.guessed);
                 if !auto {
                     update_call(self.n.app, b, &id, |c| c.status = ToolStatus::Running);
-                    save(self.n.state, self.n.app, b);
+                    keep(self.n.state, b);
                 }
                 theirs
                     .then(|| pick(options, &["allow_always"]).map(str::to_owned))
@@ -1347,7 +1347,7 @@ impl Run<'_, '_> {
                 *answer = said.clone();
             }
         });
-        save(self.n.state, self.n.app, b);
+        keep(self.n.state, b);
         Some(said)
     }
 

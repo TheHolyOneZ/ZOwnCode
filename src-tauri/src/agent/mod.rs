@@ -255,6 +255,7 @@ fn user_message(state: &AppState, chat: &Chat, input: UserInput, files: Vec<File
             media_type: img.media_type,
             data: img.data,
             name: img.name,
+            cut: None,
         })
         .chain(files.into_iter().map(|f| Part::File {
             path: f.name,
@@ -1372,9 +1373,19 @@ fn persist(state: &AppState, b: &mut MessageBuilder) {
     b.saved_at = Some(Instant::now());
 }
 
+fn keep(state: &AppState, b: &mut MessageBuilder) {
+    if b.msg.parts.is_empty() {
+        return;
+    }
+    if let Err(e) = state.db.keep_message(&b.msg) {
+        log::error!("could not save a message: {}", e.message);
+    }
+    b.saved_at = Some(Instant::now());
+}
+
 fn checkpoint(state: &AppState, b: &mut MessageBuilder) {
     if b.saved_at.is_none_or(|t| t.elapsed() >= SAVE_EVERY) {
-        persist(state, b);
+        keep(state, b);
     }
 }
 
@@ -1503,6 +1514,7 @@ mod carry_on_tests {
                 meta: Some(ToolMeta::Plan { status }),
                 checks: None,
                 opaque: None,
+                cut: None,
             },
         }
     }

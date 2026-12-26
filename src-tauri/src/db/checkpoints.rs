@@ -89,7 +89,7 @@ impl Db {
     }
 
     pub fn changed_paths(&self, chat_id: &str) -> AppResult<Vec<PathBuf>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT path FROM checkpoints WHERE chat_id = ?1 GROUP BY path ORDER BY MAX(created_at)",
         )?;
@@ -104,7 +104,7 @@ impl Db {
     }
 
     pub fn originals_since(&self, chat_id: &str, since: i64) -> AppResult<Vec<Original>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT path, before, exec FROM checkpoints c
              WHERE chat_id = ?1 AND created_at = (
@@ -120,7 +120,7 @@ impl Db {
 
     pub fn original(&self, chat_id: &str, path: &str) -> AppResult<Option<Original>> {
         Ok(self
-            .conn()
+            .reader()
             .query_row(
                 "SELECT path, before, exec FROM checkpoints WHERE chat_id = ?1 AND path = ?2 ORDER BY created_at LIMIT 1",
                 params![chat_id, path],
@@ -131,7 +131,7 @@ impl Db {
 
     pub fn last_hash(&self, chat_id: &str, path: &str) -> AppResult<Option<String>> {
         Ok(self
-            .conn()
+            .reader()
             .query_row(
                 "SELECT after_hash FROM checkpoints WHERE chat_id = ?1 AND path = ?2 ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 params![chat_id, path],
@@ -162,7 +162,7 @@ impl Db {
     }
 
     pub fn approval_prefixes(&self, project_ids: &[String], tool: &str) -> AppResult<Vec<String>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt =
             conn.prepare("SELECT project_id, pattern FROM approval_rules WHERE tool = ?1")?;
         let rows = stmt
@@ -177,7 +177,7 @@ impl Db {
     }
 
     pub fn list_approval_rules(&self) -> AppResult<Vec<crate::commands::settings::ApprovalRule>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT r.id, r.tool, r.pattern, r.project_id, p.name FROM approval_rules r
              LEFT JOIN projects p ON p.id = r.project_id ORDER BY r.tool, r.pattern",

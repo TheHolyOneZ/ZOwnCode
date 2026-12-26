@@ -154,6 +154,7 @@ impl MessageBuilder {
             meta: None,
             checks: None,
             opaque: None,
+            cut: None,
         };
         self.msg.parts.push(Part::Tool { call: call.clone() });
         call

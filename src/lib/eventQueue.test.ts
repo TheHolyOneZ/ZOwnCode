@@ -57,12 +57,23 @@ describe("createEventQueue", () => {
     ]);
   });
 
-  it("applies status events at once and in order after waiting text", () => {
+  it("applies status events in the same frame and after the text before them", () => {
     const h = harness();
     h.queue.push(text("done"));
     const finished: AgentEvent = { type: "run_finished", chatId: "c", status: "idle" };
     h.queue.push(finished);
-    expect(h.batches).toEqual([[text("done"), finished]]);
+    h.queue.push(text("next", "b"));
+    expect(h.batches).toHaveLength(0);
+    h.frame();
+    expect(h.batches).toEqual([[text("done"), finished, text("next", "b")]]);
+    expect(h.waiting()).toBe(false);
+  });
+
+  it("can be emptied at once", () => {
+    const h = harness();
+    h.queue.push(text("a"));
+    h.queue.flush();
+    expect(h.batches).toEqual([[text("a")]]);
     expect(h.waiting()).toBe(false);
   });
 });

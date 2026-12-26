@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { isPointing } from '@/lib/calm';
+import { cancelBeat, isPointing, requestBeat } from '@/lib/calm';
 
 export type NoiseBlendMode = 'normal' | 'overlay' | 'soft-light' | 'multiply' | 'screen' | 'difference';
 
@@ -24,7 +24,7 @@ export type NoiseProps = {
 
 const ROOT = 'pointer-events-none absolute inset-0 overflow-hidden';
 const FIXED = 'pointer-events-none fixed inset-0 overflow-hidden';
-const GRAIN = 'absolute inset-0 bg-repeat [image-rendering:pixelated]';
+const GRAIN = 'absolute top-0 left-0 bg-repeat [image-rendering:pixelated] will-change-transform';
 const DUST = 'absolute inset-0 h-full w-full';
 const LINES =
   'absolute inset-0 bg-[repeating-linear-gradient(to_bottom,rgba(0,0,0,0.55)_0,rgba(0,0,0,0.55)_1px,transparent_1px,transparent_3px)]';
@@ -166,7 +166,7 @@ const Noise = ({
     const grain = grainRef.current;
     const canvas = dustRef.current;
     const ctx = canvas?.getContext('2d');
-    if (!root || !grain || !canvas || !ctx) return undefined;
+    if (!root || !grain) return undefined;
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const scratchList: { x: number; age: number; life: number; weight: number; light: boolean; phase: number }[] = [];
     let raf = 0;
@@ -178,6 +178,7 @@ const Noise = ({
     let height = 1;
 
     const paintDust = (s: typeof settings, step: number) => {
+      if (!canvas || !ctx) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -239,6 +240,7 @@ const Noise = ({
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = Math.max(1, root.clientWidth);
       height = Math.max(1, root.clientHeight);
+      if (!canvas) return;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       paintDust(settingsRef.current, 0);
@@ -253,19 +255,19 @@ const Noise = ({
         const step = last ? Math.min(0.2, (now - last) / 1000) : 1 / rate;
         last = now;
         const span = TILE * s.size;
-        grain.style.backgroundPosition = `${(Math.random() * span).toFixed(1)}px ${(Math.random() * span).toFixed(1)}px`;
+        grain.style.transform = `translate3d(${-Math.round(Math.random() * span)}px, ${-Math.round(Math.random() * span)}px, 0)`;
         grain.style.opacity = String(s.opacity * (1 - s.flicker * Math.random() * 0.7));
         roll = (roll + 1) % 3;
         linesRef.current?.style.setProperty('background-position', `0 ${roll}px`);
         paintDust(s, step);
       }
-      if (visible && rate > 0) raf = requestAnimationFrame(tick);
+      if (visible && rate > 0) raf = requestBeat(tick);
     };
 
     const wake = () => {
       paintDust(settingsRef.current, 0);
       if (raf || !alive || !visible) return;
-      raf = requestAnimationFrame(tick);
+      raf = requestBeat(tick);
     };
     wakeRef.current = wake;
 
@@ -281,7 +283,7 @@ const Noise = ({
 
     return () => {
       alive = false;
-      cancelAnimationFrame(raf);
+      cancelBeat(raf);
       wakeRef.current = null;
       resizeObserver.disconnect();
       visibility.disconnect();
@@ -305,12 +307,14 @@ const Noise = ({
         ref={grainRef}
         className={GRAIN}
         style={{
+          right: -TILE * settings.size,
+          bottom: -TILE * settings.size,
           opacity: settings.opacity,
           mixBlendMode: blend,
           backgroundSize: `${TILE * settings.size}px ${TILE * settings.size}px`
         }}
       />
-      <canvas ref={dustRef} className={DUST} />
+      {(settings.dust > 0 || settings.scratches > 0) && <canvas ref={dustRef} className={DUST} />}
       {scanlines > 0 && (
         <div ref={linesRef} className={LINES} style={{ opacity: clamp(scanlines, 0, 1), mixBlendMode: blend }} />
       )}

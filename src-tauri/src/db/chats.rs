@@ -54,7 +54,7 @@ impl Db {
 
     pub fn list_chats(&self) -> AppResult<Vec<Chat>> {
         let mut chats = {
-            let conn = self.conn();
+            let conn = self.reader();
             let mut stmt =
                 conn.prepare("SELECT * FROM chats WHERE archived = 0 ORDER BY updated_at DESC")?;
             stmt.query_map([], row)?.collect::<Result<Vec<_>, _>>()?
@@ -65,7 +65,7 @@ impl Db {
 
     pub fn get_chat(&self, id: &str) -> AppResult<Chat> {
         let chat = self
-            .conn()
+            .reader()
             .query_row("SELECT * FROM chats WHERE id = ?1", [id], row)?;
         let mut v = [chat];
         self.attach_projects(&mut v)?;
@@ -144,7 +144,7 @@ impl Db {
 
     pub fn list_archived_chats(&self) -> AppResult<Vec<Chat>> {
         let mut chats = {
-            let conn = self.conn();
+            let conn = self.reader();
             let mut stmt =
                 conn.prepare("SELECT * FROM chats WHERE archived = 1 ORDER BY updated_at DESC")?;
             stmt.query_map([], row)?.collect::<Result<Vec<_>, _>>()?
@@ -172,7 +172,8 @@ impl Db {
     }
 
     pub fn empty_chat_ids(&self) -> AppResult<Vec<String>> {
-        let conn = self.conn();
+        self.settle_messages();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT id FROM chats c WHERE archived = 0 AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.role = 'assistant')",
         )?;

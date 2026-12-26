@@ -19,7 +19,8 @@ pub struct Creation {
 
 impl Db {
     pub fn creations(&self, most: usize) -> AppResult<Vec<Creation>> {
-        let conn = self.conn();
+        self.settle_messages();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT m.chat_id, m.parts, m.created_at FROM messages m JOIN chats c ON c.id = m.chat_id
              WHERE c.archived = 0 AND m.role = 'assistant' AND m.parts LIKE '%\"type\":\"media\"%'

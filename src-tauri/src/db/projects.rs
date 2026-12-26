@@ -20,7 +20,7 @@ const SELECT: &str = "SELECT p.*, c.updated_at AS cover_at FROM projects p
 
 impl Db {
     pub fn list_projects(&self) -> AppResult<Vec<Project>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY p.last_opened DESC"))?;
         let rows = stmt.query_map([], row)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
@@ -28,14 +28,14 @@ impl Db {
 
     pub fn get_project(&self, id: &str) -> AppResult<Project> {
         Ok(self
-            .conn()
+            .reader()
             .query_row(&format!("{SELECT} WHERE p.id = ?1"), [id], row)?)
     }
 
     pub fn find_project_by_path(&self, path: &str) -> AppResult<Option<Project>> {
         use rusqlite::OptionalExtension;
         Ok(self
-            .conn()
+            .reader()
             .query_row(&format!("{SELECT} WHERE p.path = ?1"), [path], row)
             .optional()?)
     }
@@ -77,7 +77,7 @@ impl Db {
     pub fn project_cover(&self, id: &str) -> AppResult<Option<String>> {
         use rusqlite::OptionalExtension;
         Ok(self
-            .conn()
+            .reader()
             .query_row(
                 "SELECT data FROM project_covers WHERE project_id = ?1",
                 [id],

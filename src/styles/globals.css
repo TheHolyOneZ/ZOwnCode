@@ -1,4 +1,7 @@
-@import "tailwindcss";
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "./preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
 @import "streamdown/styles.css";
 
 @source "../../node_modules/streamdown/dist/*.js";
@@ -11,8 +14,6 @@
   color-scheme: dark;
   --hue: 290;
   --sat: 1;
-  --amb-1: 124 92 255;
-  --amb-2: 56 205 214;
   --bg: oklch(0.13 calc(0.012 * var(--sat)) var(--hue));
   --desk: oklch(0.193 calc(0.009 * var(--sat)) var(--hue));
   --surface-1: oklch(0.193 calc(0.009 * var(--sat)) var(--hue));
@@ -269,9 +270,7 @@
 }
 
 @layer base {
-  *,
-  ::before,
-  ::after {
+  * {
     border-color: var(--line);
   }
 }
@@ -382,9 +381,11 @@ button {
 }
 
 @layer base {
+  html {
+    scrollbar-color: var(--line-2) transparent;
+  }
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--line-2) transparent;
   }
   ::-webkit-scrollbar {
     width: 11px;

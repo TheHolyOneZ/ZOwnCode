@@ -23,6 +23,16 @@ jobs:
     outputs:
       build: ${{ steps.look.outputs.build }}
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for this version in the changelog
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          if ! grep -qE "^## ${version//./\\.}( |$)" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+
       - id: look
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,12 +195,25 @@ jobs:
     name: Draft release
     needs: [windows, macos, linux]
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Read the version
-        id: version
-        run: echo "number=$(jq -r .version src-tauri/tauri.conf.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+
+      - name: Write the text from the changelog
+        run: |
+          awk -v v="$VERSION" '$1 == "##" { on = ($2 == v); next } on' CHANGELOG.md |
+            perl -0pe 's/(?<=\S)\n *(?=[^\s#|-])/ /g; s/\A\s+|\s+\z//g' > body.md
+          printf '\n\n### Downloads\n\n%s\n\n%s\n' \
+            "Windows: the setup .exe or the .msi. macOS 13 or newer: the .dmg. Debian, Ubuntu and Mint: the .deb. Fedora: the .rpm. Arch, openSUSE and others: the .AppImage." \
+            "The files aren't signed, so Windows and macOS warn you at the first start. [What to do then](https://github.com/$GITHUB_REPOSITORY#install) is in the README." >> body.md
+          cat body.md
 
       - uses: actions/download-artifact@v4
         with:
@@ -206,20 +229,34 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.version.outputs.number) }}
-          name: ZOwnCode v${{ steps.version.outputs.number }}
-          draft: true
-          prerelease: false
-          files: out/*
-          body: |
-            The builds are not signed, so each system warns the first time.
+      - name: Remove older drafts of this version
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" |
+            while read -r id; do
+              echo "Deleting the older draft $id"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            done
 
-            Windows: use the setup .exe (installs for you alone, no administrator needed) or the .msi. If SmartScreen says the publisher is unknown, press More info, then Run anyway.
+      - name: Move the tag to this commit if there is one
+        run: |
+          old=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
+            --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          if [ -n "$old" ] && [ "$old" != "$GITHUB_SHA" ]; then
+            echo "$TAG was at $old and moves to $GITHUB_SHA"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
+          fi
 
-            macOS: one .dmg for both Apple silicon and Intel Macs, macOS 13 or newer. Open it and drag ZOwnCode to Applications. If Gatekeeper refuses it, allow it under System Settings, Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/ZOwnCode.app` once.
-
-            Linux: the .deb is for Debian, Ubuntu and Mint, the .rpm for Fedora, and the .AppImage runs on openSUSE, Arch and most other distributions after `chmod +x`.
-
-            SHA256SUMS.txt lists the checksum of every file.
+      - name: Create the draft
+        run: |
+          id=$(jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --rawfile body body.md \
+            '{tag_name: $tag, target_commitish: $sha, name: "ZOwnCode \($tag)", body: $body, draft: true, prerelease: false}' |
+            gh api -X POST "repos/$GITHUB_REPOSITORY/releases" --input - --jq .id)
+          for file in out/*; do
+            name=$(basename "$file")
+            curl -sS --fail-with-body --retry 3 -X POST -T "$file" -o /dev/null \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$name"
+            echo "Added $name"
+          done

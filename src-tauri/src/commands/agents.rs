@@ -329,7 +329,7 @@ pub async fn agent_sign_out(
     check_agent(app, state, provider_id).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_choices(
     state: St<'_>,
     provider_id: String,

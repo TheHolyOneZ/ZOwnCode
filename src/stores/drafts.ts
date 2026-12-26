@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { slowStorage } from "@/lib/slowStorage";
 import type { FileInput, ImageInput, MediaBase, MediaRequest } from "@/lib/types";
 
 export interface Queued {
@@ -93,7 +94,7 @@ export const useDrafts = create<DraftsState>()(
     {
       name: "zowncode.drafts",
       version: 1,
-      storage: createJSONStorage(() => window.localStorage),
+      storage: createJSONStorage(() => slowStorage(() => window.localStorage)),
       partialize: (s) => {
         const queue: Record<string, Queued[]> = {};
         for (const [id, list] of Object.entries(s.queue)) {

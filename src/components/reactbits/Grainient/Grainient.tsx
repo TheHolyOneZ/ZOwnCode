@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type CSSProperties, type HTMLAttributes } from 'react';
-import { tooSoon } from '@/lib/calm';
+import { cancelBeat, requestBeat } from '@/lib/calm';
 
 export type GrainientType = 'linear' | 'radial';
 
@@ -571,12 +571,8 @@ const Grainient = ({
     const frame = (now: number) => {
       raf = 0;
       if (!visible || document.hidden) return;
-      if (last && tooSoon(now, last)) {
-        raf = requestAnimationFrame(frame);
-        return;
-      }
       const s = settingsRef.current;
-      const dt = last ? clamp((now - last) / 1000, 0.001, 0.05) : 1 / 60;
+      const dt = last ? clamp((now - last) / 1000, 0.001, 0.15) : 1 / 60;
       last = now;
       if (!reduce) time += dt * s.speed * 0.16;
       if (introClock < 1) introClock = Math.min(1, introClock + dt / INTRO_SECONDS);
@@ -589,12 +585,12 @@ const Grainient = ({
       draw();
       const busy =
         (!reduce && (s.speed > 0 || s.grainAnimated)) || introClock < 1 || trail.length > 0 || spins.length > 0;
-      if (busy) raf = requestAnimationFrame(frame);
+      if (busy) raf = requestBeat(frame);
       else last = 0;
     };
 
     function wake() {
-      if (!raf && visible && !document.hidden) raf = requestAnimationFrame(frame);
+      if (!raf && visible && !document.hidden) raf = requestBeat(frame);
     }
 
     const locate = (event: PointerEvent) => {
@@ -657,7 +653,7 @@ const Grainient = ({
     wakeRef.current = wake;
 
     return () => {
-      cancelAnimationFrame(raf);
+      cancelBeat(raf);
       wakeRef.current = null;
       resizeObserver.disconnect();
       intersection.disconnect();

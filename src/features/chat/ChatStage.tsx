@@ -1,4 +1,4 @@
-import { Suspense, useLayoutEffect, useRef } from "react";
+import { memo, Suspense, useLayoutEffect, useRef } from "react";
 import { lazyView } from "@/lib/lazyView";
 import { arrangementOf, useUi } from "@/stores/ui";
 import { ChatView } from "./ChatView";
@@ -7,7 +7,7 @@ const Cockpit = lazyView(() => import("@/features/cockpit/Cockpit"), "Cockpit");
 
 const COCKPIT_FROM = 1240;
 
-export function ChatStage() {
+export const ChatStage = memo(function ChatStage() {
   const box = useRef<HTMLDivElement>(null);
   const chosen = useUi((s) => arrangementOf(s).stage);
   const roomy = useUi((s) => s.roomy);
@@ -38,4 +38,4 @@ export function ChatStage() {
       </div>
     </div>
   );
-}
+});

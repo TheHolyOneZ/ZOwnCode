@@ -1,4 +1,5 @@
-import { produce } from "immer";
+import { current, isDraft, original, produce, setAutoFreeze } from "immer";
+import { keepUnchanged } from "@/lib/keep";
 import type { AgentEvent, Chat, Message, Part } from "@/lib/types";
 
 export interface LiveState {
@@ -12,12 +13,35 @@ export interface LiveState {
   watching?: Record<string, string[]>;
 }
 
+setAutoFreeze(false);
+
+const plain = <T extends object>(v: T): T =>
+  isDraft(v) ? ((original(v as object) as T | undefined) ?? v) : v;
+
+function placeOf(list: Message[], id: string): number {
+  const before = plain(list);
+  const at = before.findLastIndex((m) => m.id === id);
+  return at >= 0 && list[at]?.id === id ? at : list.findLastIndex((m) => m.id === id);
+}
+
 function lastMessage(state: LiveState, chatId: string, messageId: string): Message | undefined {
-  return state.messages[chatId]?.find((m) => m.id === messageId);
+  const list = state.messages[chatId];
+  return list?.[placeOf(list, messageId)];
+}
+
+function toolIn(parts: Part[], callId: string): Extract<Part, { type: "tool" }> | undefined {
+  const is = (p: Part | undefined) => p?.type === "tool" && p.call.id === callId;
+  const known = plain(parts).findLastIndex(is);
+  const at = known >= 0 && is(parts[known]) ? known : parts.findLastIndex(is);
+  const part = parts[at];
+  return part?.type === "tool" ? part : undefined;
 }
 
 function closeThinking(parts: Part[], durationMs?: number) {
+  const before = plain(parts);
   for (let i = parts.length - 1; i >= 0; i--) {
+    const old = before[i];
+    if (old && !(old.type === "thinking" && old.streaming)) continue;
     const p = parts[i];
     if (p.type === "thinking" && p.streaming) {
       p.streaming = undefined;
@@ -121,8 +145,8 @@ function applyOne(s: LiveState, e: AgentEvent) {
     case "tool_updated": {
       const m = lastMessage(s, e.chatId, e.messageId);
       if (!m) break;
-      const part = m.parts.find((p) => p.type === "tool" && p.call.id === e.call.id);
-      if (part && part.type === "tool") {
+      const part = toolIn(m.parts, e.call.id);
+      if (part) {
         const live = part.call.output;
         part.call = { ...e.call, output: e.call.output ?? live };
       } else m.parts.push({ type: "tool", call: e.call });
@@ -131,8 +155,8 @@ function applyOne(s: LiveState, e: AgentEvent) {
     }
     case "tool_output_delta": {
       const m = lastMessage(s, e.chatId, e.messageId);
-      const part = m?.parts.find((p) => p.type === "tool" && p.call.id === e.callId);
-      if (part && part.type === "tool") part.call.output = (part.call.output ?? "") + e.text;
+      const part = m && toolIn(m.parts, e.callId);
+      if (part) part.call.output = (part.call.output ?? "") + e.text;
       break;
     }
     case "tool_input_delta": {
@@ -153,9 +177,11 @@ function applyOne(s: LiveState, e: AgentEvent) {
     case "message_saved": {
       const list = s.messages[e.chatId];
       if (!list) break;
-      const i = list.findIndex((m) => m.id === e.message.id);
-      if (i >= 0) list[i] = e.message;
-      else list.push(e.message);
+      const i = placeOf(list, e.message.id);
+      if (i >= 0) {
+        const now = list[i];
+        list[i] = keepUnchanged(isDraft(now) ? current(now) : now, e.message);
+      } else list.push(e.message);
       break;
     }
     case "notice":

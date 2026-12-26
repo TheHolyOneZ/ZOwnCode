@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { ipc } from "@/lib/ipc";
+import { changedFiles, useChangeCount } from "@/lib/changes";
 import { inTauri } from "@/lib/platform";
 import type { ChangedFile } from "@/lib/types";
-import { useChats } from "@/stores/chats";
 
 export type Touched = Map<string, ChangedFile["status"]>;
 
 export function useTouched(chatId: string | undefined): Touched {
-  const bump = useChats((s) => (chatId ? (s.changes[chatId] ?? 0) : 0));
+  const bump = useChangeCount(chatId);
   const [files, setFiles] = useState<ChangedFile[]>([]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: look again when files change
   useEffect(() => {
     if (!chatId || !inTauri) {
       setFiles([]);
@@ -17,11 +15,10 @@ export function useTouched(chatId: string | undefined): Touched {
     }
     let gone = false;
     const timer = setTimeout(() => {
-      ipc
-        .listChanges(chatId)
+      changedFiles(chatId, bump)
         .then((list) => !gone && setFiles(list))
         .catch(() => {});
-    }, 250);
+    }, 60);
     return () => {
       gone = true;
       clearTimeout(timer);

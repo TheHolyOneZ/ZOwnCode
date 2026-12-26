@@ -18,6 +18,9 @@ pub enum Decision {
     Answer {
         text: String,
     },
+    Answers {
+        list: Vec<String>,
+    },
 }
 
 #[derive(Default)]

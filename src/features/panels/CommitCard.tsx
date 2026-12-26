@@ -2,15 +2,15 @@ import { GitCommitHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useChangeCount } from "@/lib/changes";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { inTauri, modKey } from "@/lib/platform";
 import type { CommitRepo } from "@/lib/types";
-import { useChats } from "@/stores/chats";
 
 const count = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 
 export function useCommits(chatId: string): CommitRepo[] {
-  const bump = useChats((s) => s.changes[chatId] ?? 0);
+  const bump = useChangeCount(chatId);
   const [repos, setRepos] = useState<CommitRepo[]>([]);
   const look = useCallback(() => {
     if (!inTauri) return;

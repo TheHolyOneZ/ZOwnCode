@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use crate::mcp::access::{self, McpAccess};
 use crate::mcp::{McpServer, McpTool, SETTING};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_mcp_servers(state: St<'_>) -> AppResult<Vec<McpServer>> {
     Ok(state.db.get_setting(SETTING)?.unwrap_or_default())
 }
@@ -35,12 +35,12 @@ pub async fn test_mcp_server(state: St<'_>, server: McpServer) -> AppResult<Vec<
     Ok(client.tools().to_vec())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mcp_access(state: St<'_>, id: String) -> McpAccess {
     access::status(&state.secrets, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_mcp_headers(
     state: St<'_>,
     id: String,
@@ -51,7 +51,7 @@ pub fn set_mcp_headers(
     Ok(access::status(&state.secrets, &id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_mcp_app_secret(state: St<'_>, id: String, secret: String) -> AppResult<()> {
     access::save_app_secret(&state.secrets, &id, &secret)
 }
@@ -78,14 +78,14 @@ pub fn cancel_mcp_sign_in(state: St<'_>) {
     state.mcp.cancel_sign_in();
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sign_out_mcp_server(state: St<'_>, id: String) -> AppResult<McpAccess> {
     access::sign_out(&state.secrets, &id)?;
     state.mcp.drop_server(&id);
     Ok(access::status(&state.secrets, &id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn forget_mcp_server(state: St<'_>, id: String) -> AppResult<()> {
     state.mcp.drop_server(&id);
     access::forget(&state.secrets, &id)

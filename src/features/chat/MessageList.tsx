@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { Shimmer } from "@/components/effects/Shimmer";
 import { ContextActions } from "@/components/ui/actions";
@@ -41,6 +42,7 @@ import { A_WORD, orderIn, sameMedia } from "@/lib/media";
 import { findModel } from "@/lib/models";
 import { hasWork, isWake } from "@/lib/parts";
 import { freeAgain, resetTime } from "@/lib/resets";
+import { cutAt, startOf } from "@/lib/tail";
 import { lastTodos } from "@/lib/todos";
 import type { Helper, MediaRequest, Message, Part, ToolCall } from "@/lib/types";
 import { changedIn } from "@/lib/work";
@@ -55,14 +57,26 @@ import { Markdown } from "./parts/Markdown";
 import { MemoryChip } from "./parts/MemoryChip";
 import { MessageCtx } from "./parts/PlanCard";
 import { StepHead, stepOf } from "./parts/StepHead";
+import { usePicture } from "./parts/StoredImage";
 import { SwitchLine } from "./parts/SwitchLine";
 import { ThinkingBlock } from "./parts/ThinkingBlock";
 import { LatestTodos, TodoCard } from "./parts/TodoCard";
 import { Delta, ExploreGroup, isExploreTool, ToolCallView } from "./parts/ToolCalls";
+import { SHOW_ASK } from "./RequestBar";
 import { requestRewind } from "./RewindDialog";
 import { RunClock } from "./RunClock";
 
 type Block = { kind: "part"; part: Part } | { kind: "explore"; calls: ToolCall[]; first: Part };
+
+const known = new WeakMap<Part[], Block[]>();
+
+function blocksOf(parts: Part[]): Block[] {
+  const old = known.get(parts);
+  if (old) return old;
+  const blocks = toBlocks(parts);
+  known.set(parts, blocks);
+  return blocks;
+}
 
 function toBlocks(parts: Part[]): Block[] {
   const out: Block[] = [];
@@ -260,10 +274,8 @@ const UserMessage = memo(function UserMessage({
     );
     return before?.kind === order.kind && sameMedia(before, order);
   });
-  const images = message.parts.flatMap((p) =>
-    p.type === "image" && p.data
-      ? [{ src: `data:${p.mediaType};base64,${p.data}`, name: p.name }]
-      : [],
+  const images = message.parts.flatMap((p, index) =>
+    p.type === "image" && (p.data || p.cut) ? [{ image: p, index }] : [],
   );
   const [editing, setEditing] = useState(false);
   if (editing) {
@@ -323,8 +335,8 @@ const UserMessage = memo(function UserMessage({
         )}
         {images.length > 0 && (
           <div className="mb-1.5 flex flex-wrap gap-1.5">
-            {images.map((img, i) => (
-              <ImageThumb key={i} src={img.src} name={img.name ?? "Image"} />
+            {images.map(({ image, index }) => (
+              <ImageThumb key={index} messageId={message.id} index={index} image={image} />
             ))}
           </div>
         )}
@@ -388,7 +400,18 @@ function Asked({ text }: { text: string }) {
   );
 }
 
-function ImageThumb({ src, name }: { src: string; name: string }) {
+function ImageThumb({
+  messageId,
+  index,
+  image,
+}: {
+  messageId: string;
+  index: number;
+  image: Extract<Part, { type: "image" }>;
+}) {
+  const src = usePicture(messageId, index, image);
+  const name = image.name ?? "Image";
+  if (!src) return <div className="h-28 w-40 rounded-ctl bg-glass-2" />;
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -413,20 +436,26 @@ function ImageThumb({ src, name }: { src: string; name: string }) {
 
 const AssistantMessage = memo(function AssistantMessage({
   message,
+  skip,
   live,
   last,
   busy,
 }: {
   message: Message;
+  skip: number;
   live: boolean;
   last: boolean;
   busy: boolean;
 }) {
-  const blocks = useMemo(() => toBlocks(message.parts), [message.parts]);
-  const text = message.parts
-    .map((p) => (p.type === "text" ? p.text : ""))
-    .filter(Boolean)
-    .join("\n\n");
+  const blocks = blocksOf(message.parts);
+  const text = useMemo(
+    () =>
+      message.parts
+        .map((p) => (p.type === "text" ? p.text : ""))
+        .filter(Boolean)
+        .join("\n\n"),
+    [message.parts],
+  );
   const started = hasWork(message.parts);
   const ctx = useMemo(
     () => ({
@@ -491,15 +520,16 @@ const AssistantMessage = memo(function AssistantMessage({
           {making && (
             <MediaMaking chatId={message.chatId} request={making} since={message.createdAt} />
           )}
-          {blocks.map((b, i) =>
-            b.kind === "explore" ? (
+          {blocks.slice(skip).map((b, at) => {
+            const i = at + skip;
+            return b.kind === "explore" ? (
               <ExploreGroup key={i} calls={b.calls} />
             ) : (
               <div key={i} className={b.part.type === "text" ? "py-1.5" : undefined}>
                 <PartView part={b.part} streaming={live && i === blocks.length - 1} />
               </div>
-            ),
-          )}
+            );
+          })}
           {live && <RunLine chatId={message.chatId} making={!!making} />}
           {last && !live && (
             <div className="mt-1.5 flex items-center gap-3 empty:hidden">
@@ -640,13 +670,18 @@ function MsgAction({
   );
 }
 
-const STEP = 20;
-const TRIM_AFTER_MS = 900;
+const FIRST = 14;
+const STEP = 16;
+const MOST_SPARE = 60;
+const TRIM_EVERY_MS = 900;
 
-function useTail(total: number, scroller: RefObject<HTMLElement | null>, all: boolean) {
-  const tail = Math.max(0, total - STEP);
+const sizeOf = (m: Message) => (m.role === "user" ? 1 : Math.max(1, blocksOf(m.parts).length));
+
+function useTail(sizes: number[], scroller: RefObject<HTMLElement | null>, all: boolean) {
+  const total = sizes.reduce((n, s) => n + s, 0);
+  const tail = Math.max(0, total - FIRST);
   const [start, setStart] = useState(tail);
-  const from = all ? 0 : Math.min(start, tail);
+  const from = Math.min(start, tail);
   const sentinel = useRef<HTMLDivElement>(null);
   const fromBottom = useRef<number | null>(null);
 
@@ -666,37 +701,48 @@ function useTail(total: number, scroller: RefObject<HTMLElement | null>, all: bo
   }, [from]);
 
   useEffect(() => {
+    if (!all || from === 0) return;
+    const timer = setTimeout(() => moveRef.current(Math.max(0, from - STEP * 4)), 0);
+    return () => clearTimeout(timer);
+  }, [all, from]);
+
+  useEffect(() => {
     const el = sentinel.current;
     if (!el || from === 0) return;
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) moveRef.current(Math.max(0, from - STEP));
       },
-      { root: scroller.current, rootMargin: "1400px 0px 0px 0px" },
+      { root: scroller.current, rootMargin: "900px 0px 0px 0px" },
     );
     io.observe(el);
     return () => io.disconnect();
   }, [from, scroller]);
 
+  const long = !all && tail - from >= MOST_SPARE;
+  const tailRef = useRef(tail);
+  tailRef.current = tail;
   useEffect(() => {
     const el = scroller.current;
-    if (!el || all || tail - from < STEP * 2) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const onScroll = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) moveRef.current(tail);
-      }, TRIM_AFTER_MS);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      clearTimeout(timer);
-      el.removeEventListener("scroll", onScroll);
-    };
-  }, [from, tail, scroller, all]);
+    if (!el || !long) return;
+    const timer = setInterval(() => {
+      const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      if (atEnd && !window.getSelection()?.toString()) moveRef.current(tailRef.current);
+    }, TRIM_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [long, scroller]);
 
-  return { from, sentinel };
+  return { from, sentinel, move };
 }
+
+const askedBefore = (messages: Message[], first: number) =>
+  messages.findLast((m, i) => i < first && m.role === "user" && !stepOf(m) && !isWake(m));
+
+const wordsOf = (m: Message | undefined) =>
+  m?.parts
+    .map((p) => (p.type === "text" ? p.text : ""))
+    .join(" ")
+    .slice(0, 240);
 
 function gap(m: Message, before?: Message): string {
   if (!before) return "";
@@ -723,13 +769,34 @@ export function MessageList({
 }) {
   const lastId = messages[messages.length - 1]?.id;
   const firstKept = summaryUpto ? messages.find((m) => m.createdAt > summaryUpto)?.id : undefined;
-  const { from, sentinel } = useTail(messages.length, scroller, all);
+  const sizes = messages.map(sizeOf);
+  const { from, sentinel, move } = useTail(sizes, scroller, all);
+  const { first, skip } = cutAt(sizes, from);
+  const above = from > 0 ? askedBefore(messages, first) : undefined;
+  const show = useRef<(id: string) => void>(() => {});
+  show.current = (id) => {
+    const at = messages.findIndex((m) => m.id === id);
+    if (at >= 0) flushSync(() => move(startOf(sizes, at)));
+  };
+  useEffect(() => {
+    const onShow = (e: Event) => show.current((e as CustomEvent<string>).detail);
+    window.addEventListener(SHOW_ASK, onShow);
+    return () => window.removeEventListener(SHOW_ASK, onShow);
+  }, []);
   const todos = lastTodos(messages);
   return (
     <LatestTodos value={todos}>
       <div className="flex flex-col">
-        {from > 0 && <div ref={sentinel} aria-hidden className="h-px" />}
-        {messages.slice(from).map((m, i, shown) => [
+        {from > 0 && (
+          <div
+            ref={sentinel}
+            aria-hidden
+            data-hidden-ask={above?.id}
+            data-hidden-words={wordsOf(above)}
+            className="h-px"
+          />
+        )}
+        {messages.slice(first).map((m, i, shown) => [
           m.id === firstKept && summary ? (
             <SummaryDivider key={`summary-${m.id}`} summary={summary} />
           ) : null,
@@ -749,6 +816,7 @@ export function MessageList({
             ) : (
               <AssistantMessage
                 message={m}
+                skip={i === 0 ? skip : 0}
                 live={live && m.id === lastId}
                 last={m.id === lastId}
                 busy={live}

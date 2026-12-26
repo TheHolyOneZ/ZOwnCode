@@ -10,7 +10,7 @@ const CLOSED: &str = "ZOwnCode was closed while this step was running.";
 impl Db {
     pub fn list_workflows(&self) -> AppResult<Vec<Workflow>> {
         let saved: Vec<Workflow> = {
-            let conn = self.conn();
+            let conn = self.reader();
             let mut stmt = conn.prepare("SELECT data FROM workflows ORDER BY created_at")?;
             stmt.query_map([], |r| r.get::<_, String>(0))?
                 .filter_map(Result::ok)
@@ -43,7 +43,7 @@ impl Db {
 
     pub fn workflow_run(&self, chat_id: &str) -> AppResult<Option<WorkflowRun>> {
         let raw: Option<String> = self
-            .conn()
+            .reader()
             .query_row(
                 "SELECT data FROM workflow_runs WHERE chat_id = ?1",
                 [chat_id],
@@ -54,7 +54,7 @@ impl Db {
     }
 
     pub fn list_workflow_runs(&self) -> AppResult<Vec<WorkflowRun>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare("SELECT data FROM workflow_runs")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         Ok(rows

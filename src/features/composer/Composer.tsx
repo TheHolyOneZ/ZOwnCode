@@ -26,10 +26,11 @@ import { nextAgentMode } from "@/lib/agentOptions";
 import { alternatives } from "@/lib/alternatives";
 import { cn } from "@/lib/cn";
 import { basename, dirname } from "@/lib/format";
-import { ipc } from "@/lib/ipc";
+import { errorMessage, ipc } from "@/lib/ipc";
 import { baseIn, madeIn, orderIn } from "@/lib/media";
 import { findModel } from "@/lib/models";
 import { inTauri } from "@/lib/platform";
+import { replyTo, waitingFor } from "@/lib/questions";
 import {
   type AgentInfo,
   type ApprovalMode,
@@ -78,6 +79,8 @@ import { ModelPicker } from "./ModelPicker";
 import { Queue } from "./Queue";
 import { WatchBar } from "./WatchBar";
 import { WorkflowPicker } from "./WorkflowPicker";
+
+const GROWS_BY_ITSELF = typeof CSS !== "undefined" && !!CSS.supports?.("field-sizing", "content");
 
 interface ComposerProps {
   chat?: Chat;
@@ -158,6 +161,9 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
   }, [waitsForOrder, key, lastOrder]);
   const workflow = useWorkflows((s) => s.picked);
   const run = useRun(chat?.id);
+  const asked = useChats((s) =>
+    chat?.status === "waiting" ? waitingFor(s.messages[chat.id]) : undefined,
+  );
   const planWaits = run?.status === "waiting" && run.steps[run.position]?.step.kind === "plan";
   const projectIds = chat?.projectIds ?? draft.projectIds;
   const external = model?.providerKind === "acp";
@@ -275,7 +281,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure whenever the text changes
   useEffect(() => {
     const el = ta.current;
-    if (!el) return;
+    if (!el || GROWS_BY_ITSELF) return;
     el.style.height = "0px";
     el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.4)}px`;
   }, [text]);
@@ -379,6 +385,14 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
     const files = attached.flatMap((a) =>
       a.kind === "file" ? [{ name: a.name, content: a.content }] : [],
     );
+    if (running && chat && asked && !attached.length) {
+      setText("");
+      await ipc.resolveApproval(asked.id, replyTo(asked, value)).catch((e) => {
+        setText(value);
+        toast.error(errorMessage(e));
+      });
+      return;
+    }
     if (running && chat) {
       useChats.getState().queue(chat.id, { text: value, images, files });
       setText("");
@@ -589,20 +603,24 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 ? orderHint(order, attach.items.length > 0, !!from)
                 : studio
                   ? "Describe an image or a video"
-                  : running
-                    ? run?.status === "running"
-                      ? "Write the next message. It goes out when this is done"
-                      : "Write the next message. It goes in after the current step"
-                    : workflow
-                      ? "Describe what the workflow should get done"
-                      : planWaits
-                        ? "Reply to change the plan, or go on above"
-                        : external
-                          ? `Ask ${agent?.name ?? "the agent"} anything. Type @ to mention a file, / for commands`
-                          : MODE_PLACEHOLDER[mode]
+                  : asked
+                    ? asked.name === "native_plan"
+                      ? "Say what should change in the plan"
+                      : "Write your answer, or pick one above"
+                    : running
+                      ? run?.status === "running"
+                        ? "Write the next message. It goes out when this is done"
+                        : "Write the next message. It goes in after the current step"
+                      : workflow
+                        ? "Describe what the workflow should get done"
+                        : planWaits
+                          ? "Reply to change the plan, or go on above"
+                          : external
+                            ? `Ask ${agent?.name ?? "the agent"} anything. Type @ to mention a file, / for commands`
+                            : MODE_PLACEHOLDER[mode]
             }
             className={cn(
-              "w-full resize-none bg-transparent px-3.5 pt-3 text-chat text-fg outline-none placeholder:text-fg-4 focus-visible:outline-none",
+              "field-sizing-content max-h-[40vh] w-full resize-none bg-transparent px-3.5 pt-3 text-chat text-fg outline-none placeholder:text-fg-4 focus-visible:outline-none",
               variant === "hero" ? "min-h-[84px]" : "min-h-[44px]",
             )}
           />
@@ -686,15 +704,19 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
               </Tip>
             )}
             {(!running || text.trim() || attach.items.length > 0) && (
-              <Tip label={running ? "Send when this is done" : "Send"} keys={["↵"]} side="top">
+              <Tip
+                label={running && !asked ? "Send when this is done" : "Send"}
+                keys={["↵"]}
+                side="top"
+              >
                 <button
                   type="button"
                   onClick={() => void send()}
                   disabled={(!text.trim() && (!!order || !attach.items.length)) || sending}
-                  aria-label={running ? "Send when this is done" : "Send"}
+                  aria-label={running && !asked ? "Send when this is done" : "Send"}
                   className="accent-fill ml-1 grid size-8 shrink-0 place-items-center rounded-ctl transition-[background-color,opacity] hover:bg-[color-mix(in_oklab,var(--iris)_86%,var(--fg))] disabled:bg-glass-2 disabled:text-fg-4"
                 >
-                  {running ? (
+                  {running && !asked ? (
                     <ListPlus className="size-4" strokeWidth={2.2} />
                   ) : (
                     <ArrowUp className="size-4" strokeWidth={2.4} />

@@ -12,6 +12,8 @@ export type { AppInfo } from "./ipc/gen/AppInfo";
 export type { ApprovalMode } from "./ipc/gen/ApprovalMode";
 export type { ApprovalRule } from "./ipc/gen/ApprovalRule";
 export type { ArchitectConfig } from "./ipc/gen/ArchitectConfig";
+export type { AskedQuestion } from "./ipc/gen/AskedQuestion";
+export type { Attached } from "./ipc/gen/Attached";
 export type { Attachment } from "./ipc/gen/Attachment";
 export type { Backend } from "./ipc/gen/Backend";
 export type { Bootstrap } from "./ipc/gen/Bootstrap";

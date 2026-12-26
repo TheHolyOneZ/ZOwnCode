@@ -9,6 +9,7 @@ mod domain;
 mod error;
 mod events;
 mod git;
+mod light;
 mod local;
 mod lsp;
 mod mcp;
@@ -177,6 +178,9 @@ pub fn run() {
             commands::chats::delete_chats,
             commands::chats::empty_chat_ids,
             commands::chats::get_messages,
+            commands::chats::catch_up,
+            commands::chats::whole_call,
+            commands::chats::message_picture,
             commands::chats::send_message,
             commands::chats::execute_plan,
             commands::chats::regenerate,
@@ -333,6 +337,7 @@ pub fn run() {
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
                 if let Some(state) = app.try_state::<Arc<state::AppState>>() {
+                    state.db.settle_messages();
                     state.agents.shutdown();
                     state.terminals.shutdown();
                     state.lsp.stop(None);

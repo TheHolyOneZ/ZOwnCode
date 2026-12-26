@@ -13,7 +13,7 @@ fn changed(app: &AppHandle) {
     emit(app, AgentEvent::MemoriesChanged {});
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_memories(state: St<'_>) -> AppResult<Vec<Memory>> {
     state.db.list_memories()
 }
@@ -28,7 +28,7 @@ pub struct MemoryInput {
     pub project_id: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_memory(app: AppHandle, state: St<'_>, input: MemoryInput) -> AppResult<Memory> {
     let content = input.content.trim();
     if content.is_empty() {
@@ -51,7 +51,7 @@ pub fn create_memory(app: AppHandle, state: St<'_>, input: MemoryInput) -> AppRe
     Ok(m)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_memory(app: AppHandle, state: St<'_>, memory: Memory) -> AppResult<Memory> {
     if memory.content.trim().is_empty() {
         return Err(AppError::invalid(
@@ -63,14 +63,14 @@ pub fn update_memory(app: AppHandle, state: St<'_>, memory: Memory) -> AppResult
     Ok(m)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_memory(app: AppHandle, state: St<'_>, id: String) -> AppResult<()> {
     state.db.delete_memory(&id)?;
     changed(&app);
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_memory_suggest(state: St<'_>) -> AppResult<bool> {
     Ok(state
         .db

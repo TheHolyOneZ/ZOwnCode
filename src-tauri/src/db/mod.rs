@@ -8,14 +8,16 @@ mod migrations;
 pub mod projects;
 pub mod providers;
 pub mod runs;
+mod saver;
 pub mod settings;
 pub mod skills;
 pub mod stats;
 pub mod workflows;
 pub mod worktrees;
 
-use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use rusqlite::Connection;
 
@@ -30,8 +32,17 @@ impl From<rusqlite::Error> for AppError {
     }
 }
 
+const LOG_PAGES: i64 = 1000;
+const TIDY_EVERY: Duration = Duration::from_secs(4);
+
 pub struct Db {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
+    reader: Option<Mutex<Connection>>,
+    saver: saver::Saver,
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Db {
@@ -40,27 +51,66 @@ impl Db {
         if let Err(e) = keep_copy(&conn, &path.with_extension("before-upgrade.db")) {
             log::warn!("could not back up the database: {}", e.message);
         }
-        Self::init(conn)
+        let conn = Self::init(conn)?;
+        conn.pragma_update(None, "wal_autocheckpoint", 0)?;
+        let reader = Connection::open(path)?;
+        reader.pragma_update(None, "query_only", "ON")?;
+        reader.busy_timeout(Duration::from_secs(5))?;
+        let conn = Arc::new(Mutex::new(conn));
+        let saver = saver::Saver::start(&conn);
+        tidy_up(path.to_path_buf(), Arc::downgrade(&conn));
+        Ok(Self {
+            conn,
+            reader: Some(Mutex::new(reader)),
+            saver,
+        })
     }
 
     #[cfg(test)]
     pub fn memory() -> AppResult<Self> {
-        Self::init(Connection::open_in_memory()?)
+        Ok(Self {
+            conn: Arc::new(Mutex::new(Self::init(Connection::open_in_memory()?)?)),
+            reader: None,
+            saver: saver::Saver::default(),
+        })
     }
 
-    fn init(mut conn: Connection) -> AppResult<Self> {
+    fn init(mut conn: Connection) -> AppResult<Connection> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         migrate(&mut conn)?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        Ok(conn)
     }
 
     pub fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|p| p.into_inner())
+        held(&self.conn)
     }
+
+    pub fn reader(&self) -> MutexGuard<'_, Connection> {
+        held(self.reader.as_ref().unwrap_or(&self.conn))
+    }
+}
+
+fn tidy_up(path: PathBuf, open: std::sync::Weak<Mutex<Connection>>) {
+    std::thread::spawn(move || {
+        let Ok(own) = Connection::open(&path) else {
+            return;
+        };
+        let _ = own.pragma_update(None, "wal_autocheckpoint", 0);
+        let log = path.with_extension("db-wal");
+        loop {
+            std::thread::sleep(TIDY_EVERY);
+            if open.strong_count() == 0 {
+                return;
+            }
+            let long = std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_PAGES as u64 * 4096);
+            if long && let Err(e) = own.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
+            {
+                log::debug!("the database log stays for now: {e}");
+            }
+        }
+    });
 }
 
 fn keep_copy(conn: &Connection, to: &Path) -> AppResult<()> {

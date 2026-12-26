@@ -29,7 +29,7 @@ export function pushMerged(queue: AgentEvent[], e: AgentEvent) {
 
 export function createEventQueue(
   apply: (events: AgentEvent[]) => void,
-  schedule: (run: () => void) => () => void = nextFrame,
+  schedule: (run: () => void) => () => void = calmFrame(),
 ) {
   let queue: AgentEvent[] = [];
   let cancel: (() => void) | null = null;
@@ -44,20 +44,35 @@ export function createEventQueue(
   return {
     push(e: AgentEvent) {
       pushMerged(queue, e);
-      if (!isDelta(e)) flush();
-      else cancel ??= schedule(flush);
+      cancel ??= schedule(flush);
     },
     flush,
   };
 }
 
+const GAP_MS = 32;
 const MAX_WAIT_MS = 120;
 
-function nextFrame(run: () => void): () => void {
-  const frame = requestAnimationFrame(run);
-  const timer = setTimeout(run, MAX_WAIT_MS);
-  return () => {
-    cancelAnimationFrame(frame);
-    clearTimeout(timer);
+function calmFrame() {
+  let last = Number.NEGATIVE_INFINITY;
+  return (run: () => void): (() => void) => {
+    let frame = 0;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      last = performance.now();
+      run();
+    };
+    const soon = setTimeout(
+      () => {
+        frame = requestAnimationFrame(go);
+        late = setTimeout(go, MAX_WAIT_MS);
+      },
+      Math.max(0, GAP_MS - (performance.now() - last)),
+    );
+    return () => {
+      clearTimeout(soon);
+      clearTimeout(late);
+      cancelAnimationFrame(frame);
+    };
   };
 }

@@ -106,7 +106,8 @@ then press **Build it**. Nothing in your project is touched before that.
 </p>
 
 There are more modes. **Ask** only answers questions, **Architect** has a strong model plan and another
-one build, and **Native** runs Claude Code or Codex just as you have them set up.
+one build, and **Native** runs Claude Code or Codex just as you have them set up. When Claude Code has
+questions or a plan of its own, you answer them in the chat.
 
 ### Runs models on your own computer
 
@@ -282,7 +283,7 @@ To update, download the new version and install it over the old one. Your chats 
 use [ZLauncher](https://zsync.eu/zlauncher/), it does that for you.
 
 > [!NOTE]
-> ZOwnCode is at version 0.1.1. It's developed and used on Linux. The Windows version has barely been
+> ZOwnCode is at version 0.1.2. It's developed and used on Linux. The Windows version has barely been
 > tested, and the macOS version is a beta that has barely been tested either. If something breaks,
 > please [open an issue](https://github.com/TheHolyOneZ/ZOwnCode/issues).
 

@@ -566,6 +566,7 @@ mod tests {
                 meta: None,
                 checks: None,
                 opaque: None,
+                cut: None,
             })
         };
         assert_eq!(call("read_file", json!({"path": "a.rs"})), "Read a.rs");

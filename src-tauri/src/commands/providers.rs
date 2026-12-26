@@ -184,7 +184,7 @@ pub async fn refresh_stale(state: Arc<AppState>, app: AppHandle) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_model_override(
     state: St<'_>,
     provider_id: String,
@@ -204,7 +204,7 @@ pub fn set_model_override(
     state.db.list_models()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_models(state: St<'_>) -> AppResult<Vec<ModelInfo>> {
     state.db.list_models()
 }

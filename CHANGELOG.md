@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.2 (2026-12-26)
+
+The app stays quick while chats are working, and Claude's own questions and plans work in Native mode.
+
+### Faster
+
+- The app no longer stalls while several chats work. Every step used to send the whole reply to the
+  window again, and all of it was drawn again.
+- Long chats open much faster. Only the part you look at is drawn, and the rest follows as you scroll up.
+- Long outputs, big changes and images are loaded when you open them.
+- A terminal stays as it is when you switch to another chat or panel, so it's there at once when you come
+  back.
+- Typing, settings, the chat list and the way from the terminal to the chat and back react faster.
+- Code gets its colours in the background, so it never holds up the rest.
+- The moving backgrounds need less power, and slow down while the app is busy.
+
+### Claude in Native mode
+
+- Questions from Claude show up as a card. Pick an answer, or write your own in the message box. Before,
+  Claude was told that you hadn't answered.
+- Plans from Claude show up in the chat and under Plan. Start building there, or say what should change.
+
+### Fixed
+
+- A terminal that shows up by itself no longer takes the keyboard while you write a message.
+- Code could keep the wrong colours when the app was busy.
+
 ## 0.1.1 (2026-12-24)
 
 A file editor, a live view for web pages, a terminal that works, and a lot more ways to arrange and colour

@@ -1,5 +1,5 @@
 import { ChevronDown, FolderGit2, PanelLeft, PanelRight, Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { DropdownActions } from "@/components/ui/actions";
 import { Shortcut } from "@/components/ui/kbd";
 import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu";
@@ -20,7 +20,7 @@ import { WindowControls } from "./WindowControls";
 const iconButton =
   "grid size-7 place-items-center rounded-ctl text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg";
 
-export function Titlebar() {
+export const Titlebar = memo(function Titlebar() {
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const collapsed = useSidebarCollapsed();
   const mirrored = useArrangement().sidebar === "right";
@@ -71,7 +71,7 @@ export function Titlebar() {
       {!isMac && <WindowControls />}
     </header>
   );
-}
+});
 
 const SHAPE: Record<Side, [number, number, number, number]> = {
   left: [2.5, 3.5, 4, 9],

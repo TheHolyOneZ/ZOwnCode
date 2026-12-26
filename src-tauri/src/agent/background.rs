@@ -154,6 +154,7 @@ fn report_of(state: &AppState, t: &Terminal) -> Part {
             meta: Some(meta(t)),
             checks: None,
             opaque: None,
+            cut: None,
         },
     }
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { tooSoon } from '@/lib/calm';
+import { cancelBeat, requestBeat } from '@/lib/calm';
 
 export interface SoftAuroraProps {
   speed?: number;
@@ -413,17 +413,13 @@ const SoftAurora = ({
 
     const frame = (now: number) => {
       raf = 0;
-      if (!resizePending && tooSoon(now, last)) {
-        raf = requestAnimationFrame(frame);
-        return;
-      }
       if (resizePending) {
         resizePending = false;
         applyResize();
       }
       if (lost) return;
       const s = settingsRef.current;
-      const dt = clamp((now - last) / 1000 || 0, 0, 0.05);
+      const dt = clamp((now - last) / 1000 || 0, 0, 0.15);
       last = Math.max(last, now);
       const pace = reduced ? 0.35 : 1;
       flow += dt * s.speed * pace;
@@ -490,13 +486,13 @@ const SoftAurora = ({
         Math.abs((tracking ? 1 : 0) - mouse.presence) > 1e-3 ||
         pulses.length > 0;
       const busy = s.speed > 0 || opening < 1 || settling;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (busy && visible && pageVisible) raf = requestBeat(frame);
     };
 
     const wake = () => {
       if (raf || lost || !visible || !pageVisible) return;
       last = performance.now();
-      raf = requestAnimationFrame(frame);
+      raf = requestBeat(frame);
     };
     wakeRef.current = () => {
       resize();
@@ -547,7 +543,7 @@ const SoftAurora = ({
     const onLost = (event: Event) => {
       event.preventDefault();
       lost = true;
-      cancelAnimationFrame(raf);
+      cancelBeat(raf);
       raf = 0;
     };
     const onRestored = () => setGeneration(value => value + 1);
@@ -576,7 +572,7 @@ const SoftAurora = ({
     wake();
 
     return () => {
-      cancelAnimationFrame(raf);
+      cancelBeat(raf);
       wakeRef.current = null;
       resizeObserver.disconnect();
       intersection.disconnect();

@@ -19,10 +19,10 @@ use super::approvals::Decision;
 use super::builder::MessageBuilder;
 use super::inbox::Waiting;
 use super::turn::on_event;
-use super::{RunMode, context, save, undo, update_call};
+use super::{RunMode, context, keep, save, undo, update_call};
 use crate::domain::{
-    ApprovalMode, Chat, FileDiff, Message, ModelInfo, PlanUsage, Project, ProviderKind, Role,
-    RunStatus, ToolMeta, ToolStatus, Usage,
+    ApprovalMode, AskedQuestion, Chat, FileDiff, Message, ModelInfo, PlanStatus, PlanUsage,
+    Project, ProviderKind, QuestionOption, Role, RunStatus, ToolMeta, ToolStatus, Usage,
 };
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::events::{AgentEvent, emit};
@@ -37,7 +37,10 @@ use crate::tools::{
 };
 use live::Live;
 
+const ASK: &str = "AskUserQuestion";
+const PLAN: &str = "ExitPlanMode";
 const OUTPUT_CAP: usize = 60_000;
+const NO_ANSWER: &str = "No answer. Decide yourself.";
 const MISSING_SESSION: &str = "No conversation found";
 const COMPARE_LIMIT: Duration = Duration::from_secs(10);
 const UNREAD_LIMIT: Duration = Duration::from_secs(45);
@@ -111,8 +114,54 @@ fn claude_name(raw: &str) -> &str {
         "TodoWrite" => "todo_write",
         "Task" | "Agent" => "agent",
         "Skill" => "skill",
+        ASK => "ask_user",
+        PLAN => "native_plan",
+        "EnterPlanMode" => "enter_plan",
         other => other,
     }
+}
+
+fn asked(input: &Value) -> Vec<AskedQuestion> {
+    let text = |v: &Value| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| {
+            Some(AskedQuestion {
+                question: text(&q["question"])?,
+                header: text(&q["header"]),
+                options: q["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| {
+                        Some(QuestionOption {
+                            label: text(&o["label"])?,
+                            description: text(&o["description"]),
+                        })
+                    })
+                    .collect(),
+                multiple: q["multiSelect"].as_bool().unwrap_or(false),
+                answer: None,
+            })
+        })
+        .collect()
+}
+
+fn with_answers(input: &Value, list: &[AskedQuestion]) -> Value {
+    let answers: serde_json::Map<String, Value> = list
+        .iter()
+        .filter_map(|q| Some((q.question.clone(), json!(q.answer.as_ref()?))))
+        .collect();
+    let mut out = input.clone();
+    out["answers"] = Value::Object(answers);
+    out
 }
 
 fn edits_file(raw: &str) -> bool {
@@ -594,9 +643,11 @@ impl Native<'_> {
             .and_then(|l| l.into_iter().find(|m| m.id == c.message));
         let Some(message) = earlier else { return };
         let mut old = MessageBuilder::new(message);
-        if let Some(call) = old.tool_mut(&c.call) {
-            undo::put_in(&mut call.meta, c.count, c.files);
-            save(self.state, self.app, &mut old);
+        if old.tool_mut(&c.call).is_some() {
+            update_call(self.app, &mut old, &c.call, |call| {
+                undo::put_in(&mut call.meta, c.count, c.files);
+            });
+            keep(self.state, &mut old);
         }
     }
 
@@ -736,7 +787,7 @@ impl Native<'_> {
                 c.meta = meta;
             }
         });
-        save(self.state, self.app, b);
+        keep(self.state, b);
         self.run_status(RunStatus::Waiting);
         let rx = self.state.approvals.wait(id);
         tokio::select! {
@@ -753,6 +804,106 @@ impl Native<'_> {
                 None
             }
         }
+    }
+
+    async fn questions(
+        &mut self,
+        b: &mut MessageBuilder,
+        id: &str,
+        input: &Value,
+    ) -> AppResult<Value> {
+        let mut list = asked(input);
+        if list.is_empty() {
+            return Ok(json!({ "behavior": "allow", "updatedInput": input }));
+        }
+        let meta = ToolMeta::Questions { list: list.clone() };
+        let given = match self.decide(b, id, Some(meta)).await.ok_or_else(stopped)? {
+            Decision::Answers { list } => Ok(list),
+            Decision::Answer { text } => Ok(vec![text]),
+            Decision::Deny { note } => Err(note),
+            Decision::Approve | Decision::AlwaysAllow => Err(None),
+        };
+        let given = given.and_then(|list| {
+            let some = list.iter().any(|a| !a.trim().is_empty());
+            if some { Ok(list) } else { Err(None) }
+        });
+        Ok(match given {
+            Ok(answers) => {
+                for (q, a) in list.iter_mut().zip(answers) {
+                    q.answer = Some(a.trim().to_string()).filter(|a| !a.is_empty());
+                }
+                for q in &mut list {
+                    q.answer.get_or_insert_with(|| NO_ANSWER.into());
+                }
+                let reply = with_answers(input, &list);
+                update_call(self.app, b, id, |c| {
+                    c.status = ToolStatus::Running;
+                    c.meta = Some(ToolMeta::Questions { list });
+                });
+                json!({ "behavior": "allow", "updatedInput": reply })
+            }
+            Err(note) => {
+                let note = note.filter(|n| !n.trim().is_empty());
+                let message = match &note {
+                    Some(n) => format!(
+                        "The user didn't pick from the options, but answered in their own words: {n}"
+                    ),
+                    None => "The user skipped this. Go with the most sensible option, say in one line what you \
+                             assumed, and continue."
+                        .into(),
+                };
+                update_call(self.app, b, id, |c| {
+                    c.status = ToolStatus::Denied;
+                    c.output = note;
+                });
+                json!({ "behavior": "deny", "message": message })
+            }
+        })
+    }
+
+    async fn plan(&mut self, b: &mut MessageBuilder, id: &str, input: &Value) -> AppResult<Value> {
+        let path = input["planFilePath"].as_str().unwrap_or_default();
+        let text = match input["plan"].as_str().filter(|p| !p.trim().is_empty()) {
+            Some(p) => p.to_string(),
+            None => std::fs::read_to_string(path).unwrap_or_default(),
+        };
+        update_call(self.app, b, id, |c| {
+            c.input = json!({ "plan": text, "file": path });
+        });
+        let proposed = ToolMeta::Plan {
+            status: PlanStatus::Proposed,
+        };
+        let decision = self
+            .decide(b, id, Some(proposed))
+            .await
+            .ok_or_else(stopped)?;
+        let note = match decision {
+            Decision::Deny { note } => note,
+            Decision::Answer { text } => Some(text),
+            _ => {
+                update_call(self.app, b, id, |c| {
+                    c.status = ToolStatus::Running;
+                    c.meta = Some(ToolMeta::Plan {
+                        status: PlanStatus::Approved,
+                    });
+                });
+                return Ok(json!({ "behavior": "allow", "updatedInput": input }));
+            }
+        };
+        let note = note.filter(|n| !n.trim().is_empty());
+        let message = match &note {
+            Some(n) => format!(
+                "The user doesn't want to start with this plan yet. Stay in plan mode and change it. They said: {n}"
+            ),
+            None => "The user doesn't want to start with this plan yet. Stay in plan mode and ask what they'd like \
+                     to change."
+                .into(),
+        };
+        update_call(self.app, b, id, |c| {
+            c.status = ToolStatus::Denied;
+            c.error = note;
+        });
+        Ok(json!({ "behavior": "deny", "message": message }))
     }
 
     async fn permission(
@@ -788,6 +939,20 @@ impl Native<'_> {
             .is_none_or(|c| c.status == ToolStatus::Streaming)
         {
             self.open(b, &id, claude_name(&raw), normalize(&raw, &input));
+        }
+        if raw == ASK || raw == PLAN {
+            let reply = if raw == ASK {
+                self.questions(b, &id, &input).await
+            } else {
+                self.plan(b, &id, &input).await
+            };
+            let said = reply.as_ref().map_or_else(
+                |_| json!({ "behavior": "deny", "message": "The user stopped the run." }),
+                Value::clone,
+            );
+            bridge.reply(&rpc, &said.to_string());
+            keep(self.state, b);
+            return reply.map(|_| ());
         }
         let preview = match raw.as_str() {
             "Bash" => Some(self.command_meta(&command)),
@@ -853,7 +1018,7 @@ impl Native<'_> {
                 bridge.reply(&rpc, &allow);
             }
         }
-        save(self.state, self.app, b);
+        keep(self.state, b);
         Ok(())
     }
 }
@@ -1310,7 +1475,7 @@ async fn converse(
                     }
                     n.finish(b, &id, &text, failed, code);
                 }
-                save(n.state, n.app, b);
+                keep(n.state, b);
             }
             "assistant" => {
                 if v["message"]["model"] == "<synthetic>" {

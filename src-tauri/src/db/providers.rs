@@ -34,7 +34,7 @@ fn provider_row(r: &rusqlite::Row) -> rusqlite::Result<ProviderRow> {
 
 impl Db {
     pub fn list_providers(&self) -> AppResult<Vec<ProviderRow>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare("SELECT * FROM providers ORDER BY created_at")?;
         let rows = stmt
             .query_map([], provider_row)?
@@ -44,7 +44,7 @@ impl Db {
 
     pub fn get_provider(&self, id: &str) -> AppResult<ProviderRow> {
         Ok(self
-            .conn()
+            .reader()
             .query_row("SELECT * FROM providers WHERE id = ?1", [id], provider_row)?)
     }
 
@@ -75,7 +75,7 @@ impl Db {
     }
 
     pub fn list_models(&self) -> AppResult<Vec<ModelInfo>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT m.*, p.kind FROM models m JOIN providers p ON p.id = m.provider_id
              WHERE p.enabled = 1 ORDER BY p.created_at, m.position",

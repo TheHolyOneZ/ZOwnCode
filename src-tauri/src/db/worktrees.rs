@@ -20,14 +20,14 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Worktree> {
 
 impl Db {
     pub fn list_worktrees(&self) -> AppResult<Vec<Worktree>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare("SELECT * FROM worktrees ORDER BY created_at")?;
         let rows = stmt.query_map([], row)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
     pub fn chat_worktrees(&self, chat_id: &str) -> AppResult<Vec<Worktree>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt =
             conn.prepare("SELECT * FROM worktrees WHERE chat_id = ?1 ORDER BY created_at")?;
         let rows = stmt

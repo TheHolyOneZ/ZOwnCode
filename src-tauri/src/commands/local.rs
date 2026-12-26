@@ -308,7 +308,7 @@ pub async fn local_update_engine(state: St<'_>) -> AppResult<LocalOverview> {
     overview(&state).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn local_reveal(app: AppHandle, state: St<'_>, id: String) -> AppResult<()> {
     let model = library::find(&state.db, &id)?;
     model.check()?;

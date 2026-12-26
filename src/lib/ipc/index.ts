@@ -7,6 +7,7 @@ import type {
   AgentPatch,
   AppInfo,
   ApprovalRule,
+  Attached,
   Attachment,
   Backend,
   Bootstrap,
@@ -80,6 +81,7 @@ import type {
   TerminalEvent,
   TerminalInfo,
   TextSearch,
+  ToolCall,
   UsageSlot,
   UserInput,
   Workflow,
@@ -167,6 +169,11 @@ export const ipc = {
   deleteChats: (ids: string[]) => invoke<string[]>("delete_chats", { ids }),
   emptyChatIds: () => invoke<string[]>("empty_chat_ids"),
   getMessages: (chatId: string) => invoke<Message[]>("get_messages", { chatId }),
+  catchUp: (chatId: string) => invoke<void>("catch_up", { chatId }),
+  wholeCall: (messageId: string, callId: string) =>
+    invoke<ToolCall>("whole_call", { messageId, callId }),
+  messagePicture: (messageId: string, index: number) =>
+    invoke<string>("message_picture", { messageId, index }),
   sendMessage: (chatId: string, input: UserInput) =>
     invoke<void>("send_message", { chatId, input }),
   cancelRun: (chatId: string) => invoke<boolean>("cancel_run", { chatId }),
@@ -304,10 +311,14 @@ export const ipc = {
   }) => invoke<TerminalInfo>("open_terminal", { at }),
   rerunTerminal: (id: string, cols: number, rows: number) =>
     invoke<TerminalInfo>("rerun_terminal", { id, cols, rows }),
-  attachTerminal: (id: string, view: number, output: Channel<ArrayBuffer>) =>
-    invoke<number>("attach_terminal", { id, view, output }),
+  attachTerminal: (
+    id: string,
+    view: number,
+    after: number | undefined,
+    output: Channel<ArrayBuffer>,
+  ) => invoke<Attached>("attach_terminal", { id, view, after, output }),
   detachTerminal: (id: string, view: number, seen: number) =>
-    invoke<void>("detach_terminal", { id, view, seen }),
+    invoke<number | null>("detach_terminal", { id, view, seen }),
   terminalSeen: (id: string, view: number, bytes: number) =>
     invoke<void>("terminal_seen", { id, view, bytes }),
   writeTerminal: (id: string, data: string) => invoke<void>("write_terminal", { id, data }),
@@ -392,8 +403,8 @@ export const previewIpc = {
   typed: (path: string, text?: string) => invoke<void>("preview_typed", { path, text }),
 };
 
-export const onAgentEvent = (fn: (e: AgentEvent) => void): Promise<UnlistenFn> =>
-  listen<AgentEvent>("agent://event", (e) => fn(e.payload));
+export const onAgentEvents = (fn: (e: AgentEvent[]) => void): Promise<UnlistenFn> =>
+  listen<AgentEvent[]>("agent://events", (e) => fn(e.payload));
 
 export const onDesktopRequest = (fn: () => void): Promise<UnlistenFn> => listen("desktop://go", fn);
 

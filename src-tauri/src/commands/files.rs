@@ -635,7 +635,7 @@ pub async fn copy_file(from: String, to: String) -> AppResult<()> {
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn show_file(app: AppHandle, path: String, open: bool) -> AppResult<()> {
     let p = full(&path)?;
     let opener = app.opener();

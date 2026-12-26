@@ -58,6 +58,14 @@ pub enum TerminalEvent {
     Closed { id: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct Attached {
+    pub from: u64,
+    pub known: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Exit {
     pub code: Option<i32>,
@@ -100,6 +108,7 @@ impl Ring {
 struct View {
     from: u64,
     known: u64,
+    sent: Arc<Mutex<(u64, u64)>>,
     seen: Arc<AtomicU64>,
     wake: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
@@ -413,19 +422,27 @@ impl Terminal {
         }
     }
 
-    fn attach(self: &Arc<Self>, view: u32, to: Channel<InvokeResponseBody>) -> u64 {
+    fn attach(
+        self: &Arc<Self>,
+        view: u32,
+        after: Option<u64>,
+        to: Channel<InvokeResponseBody>,
+    ) -> Attached {
         let (from, known) = {
             let ring = held(&self.ring);
+            let start = after.unwrap_or(ring.start).min(ring.end());
             let known = if self.command.is_some() {
                 ring.end()
             } else {
                 self.shown_to.load(Ordering::Relaxed)
             };
-            (ring.start, known.clamp(ring.start, ring.end()))
+            (start, known.clamp(start, ring.end()))
         };
         let seen = Arc::new(AtomicU64::new(0));
         let wake = Arc::new(Notify::new());
+        let place = Arc::new(Mutex::new((0_u64, from)));
         let (me, seen_by_task, woken) = (self.clone(), seen.clone(), wake.clone());
+        let told = place.clone();
         let task = tokio::spawn(async move {
             let mut grew = me.grew.subscribe();
             let mut at = from;
@@ -440,18 +457,19 @@ impl Terminal {
                     Some(left @ 1..) => CHUNK.min(left as usize),
                     _ => CHUNK,
                 };
-                let (lost, mut bytes, next) = held(&me.ring).from(at, most);
+                let (lost, bytes, next) = held(&me.ring).from(at, most);
                 if bytes.is_empty() {
                     if grew.changed().await.is_err() {
                         return;
                     }
                     continue;
                 }
-                if lost {
-                    bytes.splice(0..0, *b"\x1bc");
+                if lost && to.send(InvokeResponseBody::Raw(Vec::new())).is_err() {
+                    return;
                 }
                 at = next;
                 sent += bytes.len() as u64;
+                *held(&told) = (sent, at);
                 me.shown_to.fetch_max(next, Ordering::Relaxed);
                 if to.send(InvokeResponseBody::Raw(bytes)).is_err() {
                     return;
@@ -464,22 +482,24 @@ impl Terminal {
             View {
                 from,
                 known,
+                sent: place,
                 seen,
                 wake,
                 task,
             },
         );
-        known - from
+        Attached { from, known }
     }
 
-    fn detach(&self, view: u32, seen: u64) {
+    fn detach(&self, view: u32, seen: u64) -> Option<u64> {
         let mut views = held(&self.views);
-        if let Some(v) = views.remove(&view)
-            && views.is_empty()
-        {
+        let v = views.remove(&view)?;
+        if views.is_empty() {
             let shown = v.known.max(v.from + seen);
             self.shown_to.fetch_min(shown, Ordering::Relaxed);
         }
+        let (sent, at) = *held(&v.sent);
+        Some(at.saturating_sub(sent.saturating_sub(seen)))
     }
 
     pub async fn quiet(&self, most: Duration, until: Option<&regex::Regex>) -> bool {
@@ -659,14 +679,18 @@ impl Terminals {
         Ok(terminal)
     }
 
-    pub fn attach(&self, id: &str, view: u32, to: Channel<InvokeResponseBody>) -> AppResult<u64> {
-        Ok(self.get(id)?.attach(view, to))
+    pub fn attach(
+        &self,
+        id: &str,
+        view: u32,
+        after: Option<u64>,
+        to: Channel<InvokeResponseBody>,
+    ) -> AppResult<Attached> {
+        Ok(self.get(id)?.attach(view, after, to))
     }
 
-    pub fn detach(&self, id: &str, view: u32, seen: u64) {
-        if let Ok(t) = self.get(id) {
-            t.detach(view, seen);
-        }
+    pub fn detach(&self, id: &str, view: u32, seen: u64) -> Option<u64> {
+        self.get(id).ok()?.detach(view, seen)
     }
 
     pub fn seen(&self, id: &str, view: u32, bytes: u64) {
@@ -823,7 +847,7 @@ mod tests {
             rows: 24,
         };
         let t = Terminal::start("t2".into(), start).unwrap();
-        t.write(b"echo o''ne\n").unwrap();
+        t.write(b"unset HISTFILE; echo o''ne\n").unwrap();
         let one = regex::Regex::new("one").unwrap();
         assert!(t.quiet(Duration::from_secs(5), Some(&one)).await);
 
@@ -837,18 +861,32 @@ mod tests {
             })
         };
         let got = Arc::new(AtomicU64::new(0));
-        assert_eq!(t.attach(1, view(&got)), 0);
+        let repeats = |a: Attached| a.known - a.from;
+        assert_eq!(repeats(t.attach(1, None, view(&got))), 0);
         tokio::time::sleep(Duration::from_millis(200)).await;
         let all = got.load(Ordering::Relaxed);
         assert_eq!(all, held(&t.ring).end());
 
         t.detach(1, all - 2);
-        assert_eq!(t.attach(2, view(&got)), all - 2);
+        assert_eq!(repeats(t.attach(2, None, view(&got))), all - 2);
         t.detach(2, 0);
-        assert_eq!(t.attach(3, view(&got)), all - 2);
+        assert_eq!(repeats(t.attach(3, None, view(&got))), all - 2);
         tokio::time::sleep(Duration::from_millis(200)).await;
         t.detach(3, all);
-        assert_eq!(t.attach(4, view(&got)), all);
+        assert_eq!(repeats(t.attach(4, None, view(&got))), all);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(t.detach(4, all), Some(all));
+
+        let more = Arc::new(AtomicU64::new(0));
+        let again = t.attach(5, Some(all), view(&more));
+        assert_eq!((again.from, repeats(again)), (all, 0));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(more.load(Ordering::Relaxed), 0);
+        t.write(b"echo t''wo\n").unwrap();
+        let two = regex::Regex::new("two").unwrap();
+        assert!(t.quiet(Duration::from_secs(5), Some(&two)).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(all + more.load(Ordering::Relaxed), held(&t.ring).end());
         t.stop();
     }
 

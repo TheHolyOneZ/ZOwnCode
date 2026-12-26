@@ -70,7 +70,7 @@ pub struct NewMemory<'a> {
 
 impl Db {
     pub fn list_memories(&self) -> AppResult<Vec<Memory>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM memories ORDER BY pinned DESC, updated_at DESC"
         ))?;
@@ -79,7 +79,7 @@ impl Db {
     }
 
     pub fn get_memory(&self, id: &str) -> AppResult<Memory> {
-        Ok(self.conn().query_row(
+        Ok(self.reader().query_row(
             &format!("SELECT {COLS} FROM memories WHERE id = ?1"),
             [id],
             row,
@@ -96,7 +96,7 @@ impl Db {
                 "Give the memory's id as shown in the memory list.",
             ));
         }
-        let conn = self.conn();
+        let conn = self.reader();
         if let Some(m) = conn
             .query_row(
                 &format!("SELECT {COLS} FROM memories WHERE id = ?1"),
@@ -174,7 +174,7 @@ impl Db {
         let Some(q) = fts_query(query) else {
             return Ok(Vec::new());
         };
-        let conn = self.conn();
+        let conn = self.reader();
         let cols = COLS
             .split(", ")
             .map(|c| format!("m.{c}"))

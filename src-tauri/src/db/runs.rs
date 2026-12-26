@@ -45,7 +45,7 @@ impl Db {
 
     pub fn recover_runs(&self) -> AppResult<usize> {
         let open: Vec<Message> = {
-            let conn = self.conn();
+            let conn = self.reader();
             let mut stmt = conn.prepare(
                 "SELECT chat_id, message_id, model, provider_id, created_at FROM active_runs",
             )?;
@@ -159,6 +159,7 @@ pub mod tests {
                     meta: None,
                     checks: None,
                     opaque: None,
+                    cut: None,
                 },
             },
         ];

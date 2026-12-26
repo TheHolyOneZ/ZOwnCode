@@ -133,6 +133,17 @@ fn ask(call: &ToolCall) -> Ask {
             answer: true,
             ..look("Has a question", question.clone())
         },
+        Some(ToolMeta::Questions { list }) => Ask {
+            answer: true,
+            ..look(
+                "Has a question",
+                list.first().map(|q| q.question.clone()).unwrap_or_default(),
+            )
+        },
+        Some(ToolMeta::Plan { .. }) => look(
+            "Has a plan for you",
+            plain_text(call.input["plan"].as_str().unwrap_or_default()),
+        ),
         _ => look("Needs your OK", call.name.replace('_', " ")),
     }
 }
@@ -474,6 +485,7 @@ mod tests {
             meta,
             checks: None,
             opaque: None,
+            cut: None,
         }
     }
 

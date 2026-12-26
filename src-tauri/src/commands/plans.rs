@@ -899,7 +899,7 @@ pub async fn plan_remove(state: St<'_>, id: String) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plan_rename(state: St<'_>, id: String, name: String) -> AppResult<()> {
     let name = name.trim();
     if name.is_empty() {

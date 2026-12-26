@@ -371,6 +371,7 @@ mod tests {
                         duration_ms: None,
                         checks: None,
                         opaque: None,
+                        cut: None,
                     },
                 },
             ],

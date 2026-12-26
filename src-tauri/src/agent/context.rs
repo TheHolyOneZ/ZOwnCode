@@ -496,6 +496,7 @@ mod tests {
                 meta: None,
                 checks: None,
                 opaque: Some(json!({ "thoughtSignature": "s" })),
+                cut: None,
             },
         }
     }
@@ -694,6 +695,7 @@ mod tests {
                     media_type: "image/png".into(),
                     data: "YWJj".into(),
                     name: None,
+                    cut: None,
                 },
                 Part::Create {
                     request: MediaRequest {

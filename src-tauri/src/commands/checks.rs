@@ -17,7 +17,7 @@ pub struct CheckSettings {
     pub declined: Vec<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn code_checks(state: St<'_>) -> AppResult<CheckSettings> {
     Ok(CheckSettings {
         enabled: state.db.get_setting(SETTING)?.unwrap_or(true),
@@ -32,7 +32,7 @@ pub fn code_checks(state: St<'_>) -> AppResult<CheckSettings> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_code_checks(state: St<'_>, enabled: bool) -> AppResult<()> {
     state.db.set_setting(SETTING, &enabled)?;
     if enabled {
@@ -44,7 +44,7 @@ pub fn set_code_checks(state: St<'_>, enabled: bool) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn allow_code_checks(state: St<'_>, project_id: String, allow: bool) -> AppResult<()> {
     let project = state.db.get_project(&project_id)?;
     let mut declined: Vec<String> = state.db.get_setting(DECLINED)?.unwrap_or_default();

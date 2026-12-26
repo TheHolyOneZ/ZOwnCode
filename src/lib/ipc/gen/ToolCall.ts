@@ -3,4 +3,4 @@ import type { CodeCheck } from "./CodeCheck";
 import type { ToolMeta } from "./ToolMeta";
 import type { ToolStatus } from "./ToolStatus";
 
-export type ToolCall = { id: string, name: string, input: Record<string, unknown>, status: ToolStatus, output?: string, error?: string, durationMs?: number, meta?: ToolMeta, checks?: CodeCheck, };
+export type ToolCall = { id: string, name: string, input: Record<string, unknown>, status: ToolStatus, output?: string, error?: string, durationMs?: number, meta?: ToolMeta, checks?: CodeCheck, cut?: boolean, };

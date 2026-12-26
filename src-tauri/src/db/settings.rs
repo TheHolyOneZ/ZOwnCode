@@ -7,7 +7,7 @@ use crate::error::AppResult;
 impl Db {
     pub fn get_setting<T: DeserializeOwned>(&self, key: &str) -> AppResult<Option<T>> {
         let raw: Option<String> = self
-            .conn()
+            .reader()
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
                 r.get(0)
             })

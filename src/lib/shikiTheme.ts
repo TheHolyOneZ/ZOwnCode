@@ -75,3 +75,5 @@ const themed = (name: string, kind: "dark" | "light"): ThemeRegistrationAny => (
 
 export const nocturneTheme = themed("nocturne", "dark");
 export const dawnTheme = themed("dawn", "light");
+
+export const codeThemes: [typeof dawnTheme, typeof nocturneTheme] = [dawnTheme, nocturneTheme];

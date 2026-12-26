@@ -20,10 +20,18 @@ describe("plans in a chat", () => {
   it("takes the newest plan that went through", () => {
     const good = tool("submit_plan", { summary: "Do it", steps: ["one", 2, "two"] });
     const failed = tool("submit_plan", { summary: "No", steps: [] }, "error");
-    expect(readPlan(lastPlan([message([good]), message([failed])]))).toEqual({
+    expect(readPlan(lastPlan([message([good]), message([failed])])?.input)).toEqual({
       summary: "Do it",
       steps: ["one", "two"],
     });
-    expect(readPlan(lastPlan([message([failed])]))).toBeUndefined();
+    expect(readPlan(lastPlan([message([failed])])?.input)).toBeUndefined();
+  });
+
+  it("shows a plan of Claude Code as soon as it is there", () => {
+    const old = tool("submit_plan", { summary: "Do it", steps: ["one"] });
+    const writing = tool("native_plan", {}, "streaming");
+    const waits = tool("native_plan", { plan: "# Loader" }, "pending_approval");
+    expect(lastPlan([message([old, writing])])?.name).toBe("submit_plan");
+    expect(lastPlan([message([old, waits])])?.input.plan).toBe("# Loader");
   });
 });

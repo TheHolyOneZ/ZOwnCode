@@ -46,11 +46,13 @@ import { DiffView } from "./DiffView";
 import { Edits } from "./Edits";
 import { HelpersCard } from "./HelpersCard";
 import { MemoryChip } from "./MemoryChip";
+import { NativePlan } from "./NativePlan";
 import { MessageCtx, PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { ROW } from "./row";
 import { hostOf, SearchResults } from "./SearchResults";
 import { TodoCard } from "./TodoCard";
+import { useWhole } from "./useWhole";
 
 interface ToolLook {
   icon: LucideIcon;
@@ -99,6 +101,11 @@ const LOOK: Record<string, ToolLook> = {
   memory_update: { icon: Brain, verb: "Updated memory", activeVerb: "Updating memory" },
   memory_delete: { icon: Brain, verb: "Forgot", activeVerb: "Forgetting" },
   ask_user: { icon: MessageCircleQuestion, verb: "Asked", activeVerb: "Asking" },
+  AskUserQuestion: { icon: MessageCircleQuestion, verb: "Asked", activeVerb: "Asking" },
+  native_plan: { icon: Compass, verb: "Proposed a plan", activeVerb: "Writing the plan" },
+  ExitPlanMode: { icon: Compass, verb: "Proposed a plan", activeVerb: "Writing the plan" },
+  enter_plan: { icon: Compass, verb: "Started planning", activeVerb: "Starting to plan" },
+  EnterPlanMode: { icon: Compass, verb: "Started planning", activeVerb: "Starting to plan" },
   agent: { icon: Bot, verb: "Ran a subagent", activeVerb: "Running a subagent" },
   research: { icon: Users, verb: "Sent helpers", activeVerb: "Sending helpers" },
   agent_tool: { icon: Wrench, verb: "", activeVerb: "" },
@@ -125,6 +132,7 @@ const TRIED_VERB: Record<string, string> = {
   research: "Send helpers",
   todo_write: "Update plan",
   submit_plan: "Propose a plan",
+  native_plan: "Propose a plan",
   skill: "Use skill",
   memory_save: "Remember",
   memory_update: "Update memory",
@@ -134,6 +142,11 @@ const TRIED_VERB: Record<string, string> = {
   project_chats: "Look through",
   read_chat: "Read chat",
   tool_search: "Look up",
+};
+
+const ASKS: Record<string, string> = {
+  ask_user: "Waits for your answer",
+  native_plan: "Has a plan for you",
 };
 
 const TERMINAL_VERB: Record<string, string> = {
@@ -157,6 +170,8 @@ const look = (name: string): ToolLook =>
     : { icon: Wrench, verb: name, activeVerb: name });
 
 export function describeCall(call: ToolCall): { verb: string; on: string } {
+  if (call.status === "pending_approval" && ASKS[call.name])
+    return { verb: ASKS[call.name], on: "" };
   const verb =
     call.status === "pending_approval"
       ? `Wants to ${(ASK_VERB[call.name] ?? "use").toLowerCase()}`
@@ -365,21 +380,24 @@ function Subject({ call, partial }: { call: ToolCall; partial?: string }) {
 }
 
 export function ToolRow({
-  call,
+  call: shown,
   children,
   defaultOpen,
 }: {
   call: ToolCall;
-  children?: React.ReactNode;
+  children?: React.ReactNode | ((whole: ToolCall) => React.ReactNode);
   defaultOpen?: boolean;
 }) {
-  const l = look(call.name);
+  const l = look(shown.name);
   const Icon = l.icon;
-  const partial = useChats((s) => s.partials[call.id]);
+  const partial = useChats((s) => s.partials[shown.id]);
   const active =
-    call.status === "running" || call.status === "streaming" || call.status === "pending_approval";
+    shown.status === "running" ||
+    shown.status === "streaming" ||
+    shown.status === "pending_approval";
   const [open, setOpen] = useState(defaultOpen ?? false);
-  const failed = call.status === "error" || call.status === "denied";
+  const failed = shown.status === "error" || shown.status === "denied";
+  const call = useWhole(shown, open && (failed || typeof children === "function"));
   const expandable = !!children || failed;
 
   return (
@@ -439,7 +457,7 @@ export function ToolRow({
               {call.error}
             </p>
           )}
-          {children}
+          {typeof children === "function" ? open && children(call) : children}
           {call.checks && <CheckList check={call.checks} />}
         </div>
       </Collapse>
@@ -825,7 +843,7 @@ function EditCall({ call }: { call: ToolCall }) {
   const edits = useMemo(() => editsOf(call), [call]);
   return (
     <ToolRow key={String(show)} call={call} defaultOpen={show}>
-      {edits.length > 0 && <Edits edits={edits} named={edits.length > 1} />}
+      {edits.length > 0 && <Edits call={call} edits={edits} named={edits.length > 1} />}
     </ToolRow>
   );
 }
@@ -837,14 +855,17 @@ function CommandCall({ call, children }: { call: ToolCall; children: React.React
   return (
     <div>
       {children}
-      {show && edits.length > 0 && <Edits edits={edits} count={count} named />}
+      {show && edits.length > 0 && <Edits call={call} edits={edits} count={count} named />}
     </div>
   );
 }
 
-export function ToolCallView({ call }: { call: ToolCall }) {
-  if (call.name === "ask_user" && call.meta?.kind === "question") {
+export const ToolCallView = memo(function ToolCallView({ call }: { call: ToolCall }) {
+  if (call.meta?.kind === "question" || call.meta?.kind === "questions") {
     return <QuestionCard call={call} />;
+  }
+  if (call.name === "native_plan" && call.meta?.kind === "plan") {
+    return <NativePlan call={call} />;
   }
   if (call.status === "pending_approval") {
     return (
@@ -908,12 +929,14 @@ export function ToolCallView({ call }: { call: ToolCall }) {
           }
           key={`${call.id}-${call.status === "running"}`}
         >
-          <TerminalBlock
-            command={command}
-            output={call.output}
-            running={call.status === "running"}
-            terminal={m?.kind === "command" ? m.terminal : undefined}
-          />
+          {(whole) => (
+            <TerminalBlock
+              command={whole.meta?.kind === "command" ? whole.meta.command : command}
+              output={whole.output}
+              running={call.status === "running"}
+              terminal={m?.kind === "command" ? m.terminal : undefined}
+            />
+          )}
         </ToolRow>
       </CommandCall>
     );
@@ -921,20 +944,24 @@ export function ToolCallView({ call }: { call: ToolCall }) {
   if (call.output && !isExploreTool(call)) {
     return (
       <ToolRow call={call}>
-        <pre className="well selectable max-h-60 overflow-auto rounded-card p-3 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap text-fg-2">
-          {call.output}
-        </pre>
+        {(whole) => (
+          <pre className="well selectable max-h-60 overflow-auto rounded-card p-3 font-mono text-[12px] leading-[1.6] whitespace-pre-wrap text-fg-2">
+            {whole.output}
+          </pre>
+        )}
       </ToolRow>
     );
   }
   if (call.output) {
     return (
       <ToolRow call={call}>
-        <pre className="well selectable max-h-60 overflow-auto rounded-card p-3 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap text-fg-3">
-          {call.output}
-        </pre>
+        {(whole) => (
+          <pre className="well selectable max-h-60 overflow-auto rounded-card p-3 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap text-fg-3">
+            {whole.output}
+          </pre>
+        )}
       </ToolRow>
     );
   }
   return <ToolRow call={call} />;
-}
+});

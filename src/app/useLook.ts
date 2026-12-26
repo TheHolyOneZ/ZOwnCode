@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { inTauri } from "@/lib/platform";
 import { applyTheme } from "@/lib/themes";
 import { useTheme, useUi } from "@/stores/ui";
@@ -13,7 +14,16 @@ const quoted = (font: string) => `"${font.replaceAll('"', "").trim()}"`;
 
 export function useLook() {
   const theme = useTheme();
-  const { effects, corners, zoom, chatText, uiFont, codeFont } = useUi();
+  const { effects, corners, zoom, chatText, uiFont, codeFont } = useUi(
+    useShallow((s) => ({
+      effects: s.effects,
+      corners: s.corners,
+      zoom: s.zoom,
+      chatText: s.chatText,
+      uiFont: s.uiFont,
+      codeFont: s.codeFont,
+    })),
+  );
   useLayoutEffect(() => applyTheme(theme), [theme]);
   useLayoutEffect(() => {
     document.documentElement.dataset.effects = effects;

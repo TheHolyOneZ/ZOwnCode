@@ -1,4 +1,4 @@
-import type { Message, TodoItem } from "./types";
+import type { Message, TodoItem, ToolCall } from "./types";
 
 export function lastTodos(messages: Message[] | undefined): TodoItem[] | undefined {
   for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
@@ -18,12 +18,14 @@ export interface SubmittedPlan {
   steps: string[];
 }
 
-export function lastPlan(messages: Message[] | undefined): Record<string, unknown> | undefined {
+const isPlan = (c: ToolCall) =>
+  (c.name === "submit_plan" && c.status === "done") ||
+  (c.name === "native_plan" && !!c.input.plan && c.status !== "streaming");
+
+export function lastPlan(messages: Message[] | undefined): ToolCall | undefined {
   for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
-    const found = messages?.[i].parts.findLast(
-      (p) => p.type === "tool" && p.call.name === "submit_plan" && p.call.status === "done",
-    );
-    if (found?.type === "tool") return found.call.input;
+    const found = messages?.[i].parts.findLast((p) => p.type === "tool" && isPlan(p.call));
+    if (found?.type === "tool") return found.call;
   }
   return undefined;
 }

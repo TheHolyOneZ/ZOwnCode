@@ -8,12 +8,12 @@ use crate::error::{AppError, AppResult};
 use crate::util::new_id;
 use crate::workflows::{Workflow, WorkflowRun, tidy};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_workflows(state: St<'_>) -> AppResult<Vec<Workflow>> {
     state.db.list_workflows()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_workflow(state: St<'_>, workflow: Workflow) -> AppResult<Workflow> {
     let mut workflow = tidy(workflow)?;
     workflow.built_in = workflow.id.starts_with("builtin:");
@@ -25,13 +25,13 @@ pub fn save_workflow(state: St<'_>, workflow: Workflow) -> AppResult<Workflow> {
     Ok(workflow)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_workflow(state: St<'_>, id: String) -> AppResult<Vec<Workflow>> {
     state.db.delete_workflow(&id)?;
     state.db.list_workflows()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_workflow_runs(state: St<'_>) -> AppResult<Vec<WorkflowRun>> {
     state.db.list_workflow_runs()
 }
@@ -64,7 +64,7 @@ pub fn continue_workflow(
     workflow::go_on(state.inner().clone(), app, &chat_id, how, model)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dismiss_workflow(app: AppHandle, state: St<'_>, chat_id: String) -> AppResult<()> {
     if state
         .db

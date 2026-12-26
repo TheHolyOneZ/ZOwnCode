@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { cancelBeat, requestBeat } from "@/lib/calm";
 
 export function useTween(target: number, ms = 900): number {
   const [value, setValue] = useState(target);
@@ -15,10 +16,10 @@ export function useTween(target: number, ms = 900): number {
       const t = Math.min(1, (now - start) / ms);
       const eased = 1 - (1 - t) ** 3;
       setValue(from.current + (target - from.current) * eased);
-      if (t < 1) raf = requestAnimationFrame(tick);
+      if (t < 1) raf = requestBeat(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    raf = requestBeat(tick);
+    return () => cancelBeat(raf);
   }, [target, ms]);
 
   return value;

@@ -3,12 +3,12 @@ use crate::db::kits::chat_tools_key;
 use crate::domain::{ChatTools, Kit};
 use crate::error::{AppError, AppResult};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_kits(state: St<'_>) -> AppResult<Vec<Kit>> {
     state.db.list_kits()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_kit(state: St<'_>, kit: Kit) -> AppResult<Kit> {
     if kit.name.trim().is_empty() {
         return Err(AppError::invalid("Give the kit a name."));
@@ -16,12 +16,12 @@ pub fn save_kit(state: St<'_>, kit: Kit) -> AppResult<Kit> {
     state.db.save_kit(&kit)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_kit(state: St<'_>, id: String) -> AppResult<()> {
     state.db.delete_kit(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_kits(state: St<'_>, project_id: String) -> AppResult<Vec<String>> {
     state.db.project_kits(&project_id)
 }
@@ -31,7 +31,7 @@ pub fn set_project_kits(state: St<'_>, project_id: String, kit_ids: Vec<String>)
     state.db.set_project_kits(&project_id, &kit_ids)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chat_tools(state: St<'_>, chat_id: String) -> AppResult<ChatTools> {
     Ok(state
         .db

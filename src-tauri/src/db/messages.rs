@@ -4,11 +4,52 @@ use super::Db;
 use crate::domain::{Message, Role, Usage};
 use crate::error::AppResult;
 
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
+pub(super) struct Row<'a> {
+    message: &'a Message,
+    parts: String,
+    usage: Option<String>,
+}
+
+impl<'a> Row<'a> {
+    pub fn of(message: &'a Message) -> AppResult<Self> {
+        Ok(Self {
+            message,
+            parts: serde_json::to_string(&message.parts)?,
+            usage: message
+                .usage
+                .as_ref()
+                .map(|u| serde_json::to_string(u).unwrap_or_default()),
+        })
+    }
+
+    pub fn write(&self, conn: &rusqlite::Connection) -> AppResult<()> {
+        let m = self.message;
+        conn.prepare_cached(
+            "INSERT INTO messages(id, chat_id, role, parts, model, provider_id, usage, created_at, duration_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET parts = excluded.parts, usage = excluded.usage,
+                                           model = excluded.model, provider_id = excluded.provider_id,
+                                           duration_ms = excluded.duration_ms",
+        )?
+        .execute(params![
+            m.id,
+            m.chat_id,
+            m.role.as_str(),
+            self.parts,
+            m.model,
+            m.provider_id,
+            self.usage,
+            m.created_at,
+            m.duration_ms
+        ])?;
+        Ok(())
+    }
+}
+
+fn bare(r: &rusqlite::Row) -> rusqlite::Result<(Message, String)> {
     let role: String = r.get("role")?;
-    let parts: String = r.get("parts")?;
     let usage: Option<String> = r.get("usage")?;
-    Ok(Message {
+    let message = Message {
         id: r.get("id")?,
         chat_id: r.get("chat_id")?,
         role: if role == "user" {
@@ -16,18 +57,29 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
         } else {
             Role::Assistant
         },
-        parts: serde_json::from_str(&parts).unwrap_or_default(),
+        parts: Vec::new(),
         model: r.get("model")?,
         provider_id: r.get("provider_id")?,
         usage: usage.and_then(|u| serde_json::from_str(&u).ok()),
         created_at: r.get("created_at")?,
         duration_ms: r.get("duration_ms")?,
-    })
+    };
+    Ok((message, r.get("parts")?))
+}
+
+fn filled((mut message, parts): (Message, String)) -> Message {
+    message.parts = serde_json::from_str(&parts).unwrap_or_default();
+    message
+}
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
+    bare(r).map(filled)
 }
 
 impl Db {
     pub fn usage_since(&self, since_ms: i64) -> AppResult<Vec<(String, i64, Usage)>> {
-        let conn = self.conn();
+        self.settle_messages();
+        let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT provider_id, created_at, usage FROM messages
              WHERE created_at >= ?1 AND usage IS NOT NULL AND provider_id IS NOT NULL",
@@ -48,18 +100,29 @@ impl Db {
     }
 
     pub fn list_messages(&self, chat_id: &str) -> AppResult<Vec<Message>> {
-        let conn = self.conn();
-        let mut stmt =
-            conn.prepare("SELECT * FROM messages WHERE chat_id = ?1 ORDER BY created_at, rowid")?;
-        let rows = stmt
-            .query_map([chat_id], row)?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        self.settle_messages();
+        let rows = {
+            let conn = self.reader();
+            let mut stmt = conn
+                .prepare("SELECT * FROM messages WHERE chat_id = ?1 ORDER BY created_at, rowid")?;
+            stmt.query_map([chat_id], bare)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows.into_iter().map(filled).collect())
+    }
+
+    pub fn message(&self, id: &str) -> AppResult<Message> {
+        self.settle_messages();
+        let found = self
+            .reader()
+            .query_row("SELECT * FROM messages WHERE id = ?1", [id], bare)?;
+        Ok(filled(found))
     }
 
     pub fn first_request(&self, chat_id: &str) -> AppResult<Option<Message>> {
+        self.settle_messages();
         let found = self
-            .conn()
+            .reader()
             .query_row(
                 "SELECT * FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at, rowid LIMIT 1",
                 [chat_id],
@@ -77,8 +140,9 @@ impl Db {
     }
 
     pub fn last_reply(&self, chat_id: &str) -> AppResult<Option<String>> {
+        self.settle_messages();
         let found = self
-            .conn()
+            .reader()
             .query_row(
                 "SELECT * FROM messages WHERE chat_id = ?1 AND role = 'assistant' ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 [chat_id],
@@ -94,24 +158,10 @@ impl Db {
     }
 
     pub fn upsert_message(&self, m: &Message) -> AppResult<()> {
-        self.conn().execute(
-            "INSERT INTO messages(id, chat_id, role, parts, model, provider_id, usage, created_at, duration_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(id) DO UPDATE SET parts = excluded.parts, usage = excluded.usage,
-                                           model = excluded.model, provider_id = excluded.provider_id,
-                                           duration_ms = excluded.duration_ms",
-            params![
-                m.id,
-                m.chat_id,
-                m.role.as_str(),
-                serde_json::to_string(&m.parts)?,
-                m.model,
-                m.provider_id,
-                m.usage.as_ref().map(|u| serde_json::to_string(u).unwrap_or_default()),
-                m.created_at,
-                m.duration_ms
-            ],
-        )?;
+        let row = Row::of(m)?;
+        let conn = self.conn();
+        row.write(&conn)?;
+        self.forget_waiting(&m.id);
         Ok(())
     }
 
@@ -128,8 +178,9 @@ impl Db {
                 .replace('%', "\\%")
                 .replace('_', "\\_")
         );
+        self.settle_messages();
         let rows: Vec<(String, String, String, String, i64)> = {
-            let conn = self.conn();
+            let conn = self.reader();
             let mut stmt = conn.prepare(
                 "SELECT m.id, m.chat_id, m.parts, c.title, m.created_at FROM messages m
                  JOIN chats c ON c.id = m.chat_id
@@ -174,7 +225,8 @@ impl Db {
     }
 
     pub fn mentions_file(&self, file: &str) -> AppResult<bool> {
-        Ok(self.conn().query_row(
+        self.settle_messages();
+        Ok(self.reader().query_row(
             "SELECT EXISTS(SELECT 1 FROM messages WHERE instr(parts, ?1) > 0)",
             [file],
             |r| r.get(0),
@@ -186,6 +238,7 @@ impl Db {
     }
 
     pub fn delete_messages_after(&self, chat_id: &str, created_at: i64) -> AppResult<()> {
+        self.settle_messages();
         self.conn().execute(
             "DELETE FROM messages WHERE chat_id = ?1 AND created_at > ?2",
             params![chat_id, created_at],

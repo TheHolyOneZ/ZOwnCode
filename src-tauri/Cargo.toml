@@ -1,6 +1,6 @@
 [package]
 name = "zowncode"
-version = "0.1.1"
+version = "0.1.2"
 description = "ZOwnCode desktop app"
 authors = ["TheHolyOneZ"]
 repository = "https://github.com/TheHolyOneZ/ZOwnCode"

@@ -53,14 +53,14 @@ pub struct NewSkill<'a> {
 
 impl Db {
     pub fn list_skills(&self) -> AppResult<Vec<Skill>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM skills ORDER BY name"))?;
         let rows = stmt.query_map([], row)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
     pub fn get_skill(&self, id: &str) -> AppResult<Skill> {
-        Ok(self.conn().query_row(
+        Ok(self.reader().query_row(
             &format!("SELECT {COLS} FROM skills WHERE id = ?1"),
             [id],
             row,
@@ -69,7 +69,7 @@ impl Db {
 
     pub fn find_skill(&self, name: &str) -> AppResult<Option<Skill>> {
         Ok(self
-            .conn()
+            .reader()
             .query_row(
                 &format!("SELECT {COLS} FROM skills WHERE name = ?1"),
                 [name],

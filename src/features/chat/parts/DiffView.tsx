@@ -16,11 +16,13 @@ type Token =
       : never
     : never;
 
-function useTokens(lines: DiffLine[], name: string | undefined) {
-  const [tokens, setTokens] = useState<Record<number, Token[]>>({});
+type Rows = Record<number, Token[]>;
+const NO_ROWS: Rows = {};
+
+function useTokens(lines: DiffLine[], name: string | undefined): Rows {
+  const [found, setFound] = useState<{ lines: DiffLine[]; rows: Rows }>();
   useEffect(() => {
     const language = name && languageOf(basename(name));
-    setTokens({});
     if (!language || !worthColours(lines)) return;
     let live = true;
     const drops = lines.some((l) => l.kind === "del")
@@ -30,13 +32,16 @@ function useTokens(lines: DiffLine[], name: string | undefined) {
       const side = sideOf(lines, drop);
       const place = (rows: Token[][]) => {
         if (!live) return;
-        const found: Record<number, Token[]> = {};
+        const mine: Rows = {};
         rows.forEach((row, i) => {
           const line = side.at[i];
           if (line === undefined) return;
-          if (drop === "del" || lines[line].kind === "del") found[line] = row;
+          if (drop === "del" || lines[line].kind === "del") mine[line] = row;
         });
-        setTokens((now) => ({ ...now, ...found }));
+        setFound((now) => ({
+          lines,
+          rows: now?.lines === lines ? { ...now.rows, ...mine } : mine,
+        }));
       };
       const ready = codePlugin.highlight(
         { code: side.code, language: language as Highlight["language"], themes: codeThemes },
@@ -48,7 +53,7 @@ function useTokens(lines: DiffLine[], name: string | undefined) {
       live = false;
     };
   }, [lines, name]);
-  return tokens;
+  return found?.lines === lines ? found.rows : NO_ROWS;
 }
 
 function Found({ text, find }: { text: string; find: string }) {

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import { cancelBeat, requestBeat } from '@/lib/calm';
 
 type Easing = 'smooth' | 'linear' | 'snappy';
 type Trigger = 'loop' | 'hover' | 'view';
@@ -237,7 +238,7 @@ const ShinyText = ({
       window.clearTimeout(timer);
       timer = 0;
       last = performance.now();
-      raf = requestAnimationFrame(tick);
+      raf = requestBeat(tick);
     };
 
     const tick = (now: number) => {
@@ -260,7 +261,7 @@ const ShinyText = ({
         state.pos += state.vel * dt;
         state.phase = 'follow';
         draw();
-        raf = requestAnimationFrame(tick);
+        raf = requestBeat(tick);
         return;
       }
       if (state.phase === 'follow') {
@@ -270,14 +271,14 @@ const ShinyText = ({
       if (state.phase === 'sweep') {
         if (s.pauseOnHover && state.inside) {
           state.start += dt * 1000;
-          raf = requestAnimationFrame(tick);
+          raf = requestBeat(tick);
           return;
         }
         const t = clamp((now - state.start) / state.duration, 0, 1);
         state.pos = state.from + (state.to - state.from) * s.ease(t);
         draw();
         if (t < 1) {
-          raf = requestAnimationFrame(tick);
+          raf = requestBeat(tick);
           return;
         }
         if (s.trigger !== 'loop' || reduce) {
@@ -302,13 +303,13 @@ const ShinyText = ({
         } else {
           sweep(entry(), exit(), now);
         }
-        raf = requestAnimationFrame(tick);
+        raf = requestBeat(tick);
         return;
       }
       if (state.phase === 'idle' && s.trigger === 'loop' && !reduce && state.visible) {
         state.flip = false;
         sweep(entry(), exit(), now);
-        raf = requestAnimationFrame(tick);
+        raf = requestBeat(tick);
       }
     };
 
@@ -379,7 +380,7 @@ const ShinyText = ({
 
     return () => {
       alive = false;
-      cancelAnimationFrame(raf);
+      cancelBeat(raf);
       window.clearTimeout(timer);
       observer.disconnect();
       root.removeEventListener('pointerenter', onEnter);

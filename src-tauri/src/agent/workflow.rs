@@ -996,6 +996,7 @@ impl Engine {
                     meta: None,
                     checks: None,
                     opaque: None,
+                    cut: None,
                 },
             },
         ];
@@ -1175,6 +1176,7 @@ mod tests {
                 meta: Some(ToolMeta::Plan { status }),
                 checks: None,
                 opaque: None,
+                cut: None,
             },
         }
     }
