@@ -237,7 +237,7 @@ pub async fn about(path: &Path) -> MediaAbout {
         let rate = s["avg_frame_rate"].as_str().and_then(|r| {
             let (a, b) = r.split_once('/')?;
             let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
-            (b > 0.0 && a > 0.0).then(|| a / b)
+            (b > 0.0 && a > 0.0).then_some(a / b)
         });
         if let Some(rate) = rate {
             details.push(format!("{} fps", (rate * 100.0).round() / 100.0));
