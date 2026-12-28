@@ -108,10 +108,6 @@ impl Access {
         self.0.keys().any(|k| k.eq_ignore_ascii_case(name))
     }
 
-    pub fn all(&self) -> impl Iterator<Item = (&String, &String)> {
-        self.0.iter()
-    }
-
     pub fn bearer(&self) -> Option<&str> {
         let (_, value) = self
             .0

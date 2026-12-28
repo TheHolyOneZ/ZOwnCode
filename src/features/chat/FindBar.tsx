@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { Tip } from "@/components/ui/tooltip";
 import { findIn, type Piece } from "@/lib/find";
+import { leaveEnd } from "./RequestBar";
 
 const BLOCK = "p,li,pre,td,th,h1,h2,h3,h4,h5,h6,blockquote,button,figure,div";
 const ALL = "zown-find";
@@ -79,8 +80,8 @@ export function FindBar({
       if (!range || !el) return;
       const box = range.getBoundingClientRect();
       const view = el.getBoundingClientRect();
-      if (box.top < view.top + 60 || box.bottom > view.bottom - 40)
-        el.scrollTo({ top: el.scrollTop + box.top - view.top - view.height / 3 });
+      if (box.top < view.top + 60 || box.bottom > view.bottom - 40) leaveEnd();
+      el.scrollTo({ top: el.scrollTop + box.top - view.top - view.height / 3 });
     },
     [scroller],
   );

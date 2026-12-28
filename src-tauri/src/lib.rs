@@ -14,14 +14,17 @@ mod local;
 mod lsp;
 mod mcp;
 mod media;
+mod player;
 mod preview;
 mod providers;
 mod secrets;
 mod shellenv;
 mod skills;
+mod speech;
 mod state;
 mod terminals;
 mod tools;
+mod usage;
 mod util;
 mod workflows;
 mod worktrees;
@@ -112,6 +115,7 @@ pub fn run() {
             let old = state.clone();
             std::thread::spawn(move || old.snapshots.sweep());
             app.manage(state.clone());
+            mcp::track::start(state.clone(), app.handle().clone());
             desktop::start(app.handle(), &state);
             Ok(())
         })
@@ -142,7 +146,8 @@ pub fn run() {
             commands::plans::plan_pin,
             commands::plans::plan_rebind,
             commands::plans::provider_spend,
-            commands::plans::usage_slots,
+            commands::plans::usage_report,
+            commands::plans::list_prices,
             commands::agents::agent_catalog,
             commands::agents::list_agents,
             commands::agents::add_agent,
@@ -304,9 +309,24 @@ pub fn run() {
             commands::settings::data_dir,
             commands::settings::open_data_dir,
             commands::settings::search_messages,
+            commands::speech::speech_status,
+            commands::speech::install_speech,
+            commands::speech::stop_speech_install,
+            commands::speech::remove_speech,
+            commands::speech::start_speech,
+            commands::speech::finish_speech,
+            commands::speech::cancel_speech,
+            commands::carry::place_entries,
+            commands::carry::drag_out,
+            commands::carry::play_file,
+            commands::carry::stop_playing,
+            commands::carry::about_media,
+            commands::carry::convert_media,
             commands::mcp::list_mcp_servers,
             commands::mcp::save_mcp_servers,
             commands::mcp::test_mcp_server,
+            commands::mcp::mcp_overview,
+            commands::widgets::run_widget,
             commands::mcp::mcp_access,
             commands::mcp::set_mcp_headers,
             commands::mcp::set_mcp_app_secret,
@@ -342,6 +362,8 @@ pub fn run() {
                     state.terminals.shutdown();
                     state.lsp.stop(None);
                     state.mcp.stop();
+                    player::shutdown();
+                    speech::shutdown();
                 }
                 agent::native::shutdown();
                 providers::claude_code::shutdown();

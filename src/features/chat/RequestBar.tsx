@@ -22,7 +22,10 @@ export function toEnd(el: HTMLElement | null) {
 const asks = (el: HTMLElement) =>
   [...el.querySelectorAll<HTMLElement>("[data-ask]")].filter((ask) => ask.offsetHeight > 0);
 
+export const leaveEnd = () => window.dispatchEvent(new Event("zown:jump"));
+
 function toAsk(el: HTMLElement, ask: HTMLElement) {
+  leaveEnd();
   const top = ask.getBoundingClientRect().top - el.getBoundingClientRect().top;
   el.scrollTo({ top: el.scrollTop + top - 16 });
 }

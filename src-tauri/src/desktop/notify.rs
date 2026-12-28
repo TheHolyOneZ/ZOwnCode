@@ -515,6 +515,7 @@ mod tests {
             removed: 1,
             lines: Vec::new(),
             created: None,
+            outside: None,
         }));
         assert_eq!(ask(&edit).detail, "src/a.ts (+3 −1)");
         assert!(!ask(&edit).whole);

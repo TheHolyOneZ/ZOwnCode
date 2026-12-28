@@ -1,21 +1,26 @@
-use serde::Serialize;
-use ts_rs::TS;
-
 use super::Db;
 use crate::domain::{Part, ToolMeta, Usage};
 use crate::error::AppResult;
 
-const SLOT_MS: i64 = 30 * 60 * 1000;
+pub const SLOT_MS: i64 = 30 * 60 * 1000;
 
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageSlot {
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppSlot {
     pub at: i64,
     pub provider_id: String,
     pub model_id: String,
+    pub chat_id: String,
+    pub logged: bool,
     pub replies: u32,
     pub usage: Usage,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppTurn {
+    pub at: i64,
+    pub ms: u64,
+    pub provider_id: String,
+    pub project: Option<String>,
 }
 
 fn add(to: &mut Usage, more: &Usage) {
@@ -26,48 +31,57 @@ fn add(to: &mut Usage, more: &Usage) {
 }
 
 impl Db {
-    pub fn usage_slots(&self, since_ms: i64) -> AppResult<Vec<UsageSlot>> {
+    pub fn usage_slots(&self, since_ms: i64) -> AppResult<Vec<AppSlot>> {
         self.settle_messages();
         let conn = self.reader();
         let mut stmt = conn.prepare(
-            "SELECT created_at / ?2 * ?2 AS slot, provider_id, COALESCE(model, '') AS name, COUNT(*),
+            "SELECT m.created_at / ?2 * ?2 AS slot, m.provider_id, COALESCE(m.model, '') AS name, COUNT(*),
                     SUM(json_extract(usage, '$.inputTokens')), SUM(json_extract(usage, '$.outputTokens')),
-                    SUM(json_extract(usage, '$.cacheReadTokens')), SUM(json_extract(usage, '$.cacheWriteTokens'))
-             FROM messages
-             WHERE created_at >= ?1 AND usage IS NOT NULL AND provider_id IS NOT NULL
-             GROUP BY slot, provider_id, name ORDER BY slot",
+                    SUM(json_extract(usage, '$.cacheReadTokens')), SUM(json_extract(usage, '$.cacheWriteTokens')),
+                    COALESCE(json_extract(usage, '$.logged'), c.mode = 'native', 0) AS logged,
+                    m.chat_id
+             FROM messages m LEFT JOIN chats c ON c.id = m.chat_id
+             WHERE m.created_at >= ?1 AND usage IS NOT NULL AND m.provider_id IS NOT NULL
+             GROUP BY slot, m.provider_id, name, logged, m.chat_id ORDER BY slot",
         )?;
         let count = |r: &rusqlite::Row, i: usize| -> rusqlite::Result<u64> {
             Ok(r.get::<_, Option<i64>>(i)?.unwrap_or(0).max(0) as u64)
         };
-        let mut slots: Vec<UsageSlot> = stmt
+        let mut slots: Vec<AppSlot> = stmt
             .query_map([since_ms, SLOT_MS], |r| {
-                Ok(UsageSlot {
+                Ok(AppSlot {
                     at: r.get(0)?,
                     provider_id: r.get(1)?,
                     model_id: r.get(2)?,
                     replies: r.get(3)?,
+                    logged: r.get(8)?,
+                    chat_id: r.get(9)?,
                     usage: Usage {
                         input_tokens: count(r, 4)?,
                         output_tokens: count(r, 5)?,
                         cache_read_tokens: count(r, 6)?,
                         cache_write_tokens: count(r, 7)?,
                         context_tokens: None,
+                        logged: None,
                     },
                 })
             })?
             .collect::<Result<_, _>>()?;
 
         let mut stmt = conn.prepare(
-            "SELECT created_at / ?2 * ?2, parts FROM messages
+            "SELECT created_at / ?2 * ?2, parts, chat_id FROM messages
              WHERE created_at >= ?1 AND role = 'assistant' AND parts LIKE '%\"helpers\":[%'",
         )?;
         let with_helpers = stmt
             .query_map([since_ms, SLOT_MS], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        for (at, parts) in with_helpers {
+        for (at, parts, chat_id) in with_helpers {
             for part in serde_json::from_str::<Vec<Part>>(&parts).unwrap_or_default() {
                 let Part::Tool { call } = part else { continue };
                 let Some(ToolMeta::Helpers { helpers }) = call.meta else {
@@ -76,14 +90,18 @@ impl Db {
                 for h in helpers {
                     match slots.iter_mut().find(|s| {
                         s.at == at
+                            && !s.logged
+                            && s.chat_id == chat_id
                             && s.provider_id == h.model.provider_id
                             && s.model_id == h.model.model_id
                     }) {
                         Some(s) => add(&mut s.usage, &h.usage),
-                        None => slots.push(UsageSlot {
+                        None => slots.push(AppSlot {
                             at,
                             provider_id: h.model.provider_id,
                             model_id: h.model.model_id,
+                            chat_id: chat_id.clone(),
+                            logged: false,
                             replies: 0,
                             usage: h.usage,
                         }),
@@ -92,6 +110,30 @@ impl Db {
             }
         }
         Ok(slots)
+    }
+
+    pub fn work_turns(&self, since_ms: i64) -> AppResult<Vec<AppTurn>> {
+        let conn = self.reader();
+        let mut stmt = conn.prepare(
+            "SELECT m.created_at, m.duration_ms, m.provider_id,
+                    (SELECT p.name FROM chat_projects cp JOIN projects p ON p.id = cp.project_id
+                     WHERE cp.chat_id = m.chat_id ORDER BY cp.position LIMIT 1)
+             FROM messages m
+             WHERE m.created_at + m.duration_ms >= ?1 AND m.duration_ms > 0
+                   AND m.role = 'assistant' AND m.provider_id IS NOT NULL
+             ORDER BY m.created_at",
+        )?;
+        let turns = stmt
+            .query_map([since_ms], |r| {
+                Ok(AppTurn {
+                    at: r.get(0)?,
+                    ms: r.get::<_, i64>(1)?.max(0) as u64,
+                    provider_id: r.get(2)?,
+                    project: r.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(turns)
     }
 }
 

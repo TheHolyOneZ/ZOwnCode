@@ -4,6 +4,8 @@ mod bus;
 pub mod entries;
 pub mod notify;
 pub mod open;
+#[cfg(target_os = "linux")]
+pub mod pull;
 pub mod shortcut;
 mod speed;
 pub mod tray;

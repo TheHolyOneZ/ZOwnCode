@@ -52,6 +52,7 @@ import { useMedia, useMediaModel } from "@/stores/media";
 import { useOwnCommands } from "@/stores/ownCommands";
 import { checkedLabel, tightest, usageBlocked, usePlan, usePlanAccount } from "@/stores/plan";
 import { useSkills } from "@/stores/skills";
+import { useSpeech } from "@/stores/speech";
 import { useUi } from "@/stores/ui";
 import { useRun, useWorkflows } from "@/stores/workflows";
 import { RunClock } from "../chat/RunClock";
@@ -77,6 +78,7 @@ import {
 import { MODE_PLACEHOLDER, ModeControl, nextMode, runsNative } from "./ModeControl";
 import { ModelPicker } from "./ModelPicker";
 import { Queue } from "./Queue";
+import { VoiceBar, VoiceButton, VoiceSetup } from "./Voice";
 import { WatchBar } from "./WatchBar";
 import { WorkflowPicker } from "./WorkflowPicker";
 
@@ -332,7 +334,13 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
     setSending(false);
   };
 
+  const sendRef = useRef<() => Promise<void>>(async () => {});
   const send = async () => {
+    const speech = useSpeech.getState();
+    if (speech.phase !== "off" && speech.key === key) {
+      speech.finish(() => setTimeout(() => void sendRef.current(), 30));
+      return;
+    }
     const said = studio ? null : typedCommand(text, commands);
     const typed = attach.items.length && !said?.command.create ? null : said;
     if (typed?.command.create && !order) {
@@ -411,6 +419,24 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
     setSending(false);
   };
 
+  sendRef.current = send;
+
+  const speak = useCallback(() => {
+    const speech = useSpeech.getState();
+    if (speech.phase !== "off") {
+      if (speech.key === key) speech.finish();
+      else speech.cancel();
+      return;
+    }
+    const el = ta.current;
+    el?.focus();
+    void speech.start(key, el?.selectionEnd ?? 0);
+  }, [key]);
+  useEffect(() => {
+    window.addEventListener("zown:voice", speak);
+    return () => window.removeEventListener("zown:voice", speak);
+  }, [speak]);
+
   const attach = useAttachments({
     onFolder: async (path) => {
       const p = await useChats.getState().addProject(path);
@@ -466,6 +492,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
 
   return (
     <div className="relative w-full max-w-[calc(var(--col)-52px)]">
+      <VoiceSetup onReady={speak} />
       <SuggestMenu
         open={mentionOpen}
         items={suggestions}
@@ -488,6 +515,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
         <DropHint show={attach.dragging} />
         <div className="flex flex-col">
           {top}
+          <VoiceBar id={key} />
           {chat && <LaterBar chat={chat} />}
           {chat && <WatchBar chat={chat} />}
           {chat && <Queue chat={chat} onEdit={editQueued} />}
@@ -575,6 +603,11 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                   return;
                 }
               }
+              if (e.key === "Escape" && useSpeech.getState().key === key) {
+                e.preventDefault();
+                useSpeech.getState().cancel();
+                return;
+              }
               if (e.key === "Tab" && e.shiftKey) {
                 e.preventDefault();
                 const next = agent && nextAgentMode(agent, agentChoices);
@@ -621,7 +654,9 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
             }
             className={cn(
               "field-sizing-content max-h-[40vh] w-full resize-none bg-transparent px-3.5 pt-3 text-chat text-fg outline-none placeholder:text-fg-4 focus-visible:outline-none",
-              variant === "hero" ? "min-h-[84px]" : "min-h-[44px]",
+              variant === "hero"
+                ? "min-h-[84px]"
+                : "min-h-[44px] placeholder-shown:overflow-hidden placeholder-shown:text-ellipsis placeholder-shown:whitespace-nowrap",
             )}
           />
           <div className="flex items-center gap-0.5 px-1.5 pt-1 pb-1.5">
@@ -635,6 +670,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 <Paperclip className="size-4" strokeWidth={1.8} />
               </button>
             </Tip>
+            <VoiceButton id={key} onToggle={speak} />
             {studio ? <HelperMenu /> : <CreateMenu onPick={(kind) => void begin(kind)} />}
             {making ? null : modelRef ? (
               <ModelPicker
@@ -852,7 +888,7 @@ function LimitNotice({ current, onPick }: { current: ModelRef; onPick: (m: Model
         {paused
           ? `${account.name} needs to be signed in again. Open Settings, then Providers.`
           : `${account.name} has reached its plan limit${reset ? `, ${reset}` : ""}.`}
-        {standIn && ` ${standIn} carries on until then.`}
+        {standIn && ` ${standIn} takes over until then.`}
         {!standIn && !paused && rules.on && " Nobody in your list can take over."}
       </span>
       {!paused && (
@@ -945,7 +981,7 @@ function PlanChip({ providerId }: { providerId: string }) {
             key={w.label}
             className={cn("items-center gap-1.5", w === top ? "flex" : "hidden @[940px]:flex")}
           >
-            <span className="hidden @[620px]:inline">{windowName(w.label)}</span>
+            <span className="hidden @[700px]:inline">{windowName(w.label)}</span>
             <Meter
               value={1 - w.used}
               tone={meterTone(w.used, blocked && w.used >= 1)}

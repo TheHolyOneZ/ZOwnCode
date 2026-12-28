@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { moved, type PanelId, type Side, type Target } from "@/lib/arrange";
 import { cn } from "@/lib/cn";
 import { arrangementOf, useUi } from "@/stores/ui";
-import { PANEL } from "./meta";
+import { useMeta } from "./meta";
 
 interface Box {
   left: number;
@@ -42,6 +42,16 @@ const holds = (r: DOMRect, x: number, y: number) =>
 
 function findDrop(id: PanelId, x: number, y: number): Drop | null {
   const a = arrangementOf(useUi.getState());
+  for (const el of document.querySelectorAll<HTMLElement>("[data-drop-side]")) {
+    const r = el.getBoundingClientRect();
+    if (!holds(r, x, y)) continue;
+    const side = el.dataset.dropSide as Side;
+    return {
+      to: { side, after: a[side].groups.length - 1 },
+      box: part(r, [0, 0], [1, 1]),
+      split: true,
+    };
+  }
   for (const el of document.querySelectorAll<HTMLElement>("[data-dock-group]")) {
     const r = el.getBoundingClientRect();
     if (!holds(r, x, y)) continue;
@@ -122,13 +132,14 @@ export function startDrag(e: React.PointerEvent, id: PanelId) {
 
 export function DragLayer() {
   const { id, x, y, drop } = useDragging();
+  const meta = useMeta();
   useEffect(() => {
     if (!id) return;
     document.body.style.setProperty("cursor", "grabbing", "important");
     return () => void document.body.style.removeProperty("cursor");
   }, [id]);
   if (!id) return null;
-  const { label, icon: Icon } = PANEL[id];
+  const { label, icon: Icon } = meta(id);
   return (
     <div aria-hidden className="fixed inset-0 z-50 cursor-grabbing">
       {drop && (

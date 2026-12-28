@@ -70,6 +70,7 @@ export function dirname(path: string): string {
 export function formatMoney(usd: number): string {
   if (usd === 0) return "$0";
   if (usd < 0.01) return "<$0.01";
+  if (usd >= 1000) return `$${Math.round(usd).toLocaleString("en-US")}`;
   return `$${usd.toFixed(2)}`;
 }
 

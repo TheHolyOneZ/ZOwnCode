@@ -908,3 +908,24 @@ button {
   color: var(--fg-2);
   border-color: var(--line);
 }
+
+.play-line {
+  appearance: none;
+  height: 14px;
+  width: 100%;
+  background: transparent;
+  cursor: pointer;
+}
+.play-line::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--iris) var(--done, 0%), var(--line-3) var(--done, 0%));
+}
+.play-line::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--fg);
+}

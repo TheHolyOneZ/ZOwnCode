@@ -92,15 +92,7 @@ impl Setup {
     }
 
     async fn connect(&mut self, state: &Arc<AppState>, extra: &std::collections::HashSet<String>) {
-        let wanted: Vec<crate::mcp::McpServer> = state
-            .db
-            .get_setting::<Vec<crate::mcp::McpServer>>(crate::mcp::SETTING)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| s.enabled || extra.contains(&s.id))
-            .collect();
+        let wanted = crate::mcp::share::chosen(state, extra);
         let clients = futures_util::future::join_all(wanted.iter().map(|s| async move {
             tokio::time::timeout(SERVER_WAIT, state.mcp.client(s))
                 .await

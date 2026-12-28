@@ -437,10 +437,14 @@ async fn open(
     let state = n.state;
     let chat = &n.chat.id;
     let (conn, config) = acp::connect(state, provider).await?;
-    let servers = acp::shared_servers(state, &config, conn.can.remote_tools);
-    let alive = conn
-        .session(chat)
-        .filter(|s| s.cwd == n.cwd && resume.as_deref() == Some(s.id.as_str()));
+    let (servers, tools) = acp::shared_servers(state, &config, n.chat).await?;
+    let can_reopen = conn.can.resume || conn.can.load;
+    let alive = conn.session(chat).filter(|s| {
+        s.cwd == n.cwd
+            && resume.as_deref() == Some(s.id.as_str())
+            && (s.tools == tools || !can_reopen)
+    });
+    let kept = alive.is_some();
     let (mut session, fresh) = match (alive, resume) {
         (Some(s), _) => (s, false),
         (None, Some(old)) => {
@@ -495,6 +499,9 @@ async fn open(
             }
             Err(e) => log::warn!("the agent refused {id} = {value}: {}", e.message),
         }
+    }
+    if !kept {
+        session.tools = tools;
     }
     conn.set_session(chat, session.clone());
     if !session.options.is_empty() {
@@ -643,6 +650,7 @@ impl Run<'_, '_> {
             cache_read_tokens: read,
             cache_write_tokens: write,
             context_tokens: None,
+            logged: None,
         };
         if usage.input_tokens + usage.output_tokens == 0 {
             return;
@@ -1690,6 +1698,7 @@ fn joined(mut all: Vec<ToolMeta>) -> Option<ToolMeta> {
         removed: down,
         lines: out,
         created: None,
+        outside: None,
     })
 }
 

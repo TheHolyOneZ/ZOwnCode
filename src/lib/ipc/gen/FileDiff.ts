@@ -2,4 +2,4 @@
 import type { DiffLine } from "./DiffLine";
 import type { FileChange } from "./FileChange";
 
-export type FileDiff = { path: string, change: FileChange, added: number, removed: number, lines: Array<DiffLine>, };
+export type FileDiff = { path: string, change: FileChange, added: number, removed: number, lines: Array<DiffLine>, outside?: boolean, };

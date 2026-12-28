@@ -1,6 +1,7 @@
 import {
   Check,
   FlipHorizontal2,
+  Hammer,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -22,7 +23,15 @@ export function layoutName(id: string): string {
   return own?.label ?? PRESETS.find((p) => p.id === id)?.label ?? "Layout";
 }
 
-export function LayoutPicker({ onPicked, wide }: { onPicked?: () => void; wide?: boolean }) {
+export function LayoutPicker({
+  onPicked,
+  onBuild,
+  wide,
+}: {
+  onPicked?: () => void;
+  onBuild?: () => void;
+  wide?: boolean;
+}) {
   const layoutId = useUi((s) => s.layoutId);
   const layouts = useUi((s) => s.layouts);
   const own = useUi((s) => s.ownLayouts);
@@ -47,6 +56,14 @@ export function LayoutPicker({ onPicked, wide }: { onPicked?: () => void; wide?:
           const on = l.id === layoutId;
           const actions: Actions = l.own
             ? [
+                {
+                  label: "Change",
+                  icon: Hammer,
+                  onSelect: () => {
+                    useUi.getState().startBuilding({ id: l.id });
+                    onBuild?.();
+                  },
+                },
                 { label: "Rename", icon: Pencil, onSelect: () => setRenaming(l.id) },
                 {
                   label: "Delete",
@@ -124,7 +141,7 @@ export function LayoutPicker({ onPicked, wide }: { onPicked?: () => void; wide?:
           );
         })}
       </div>
-      <Change />
+      <Change onBuild={onBuild} />
     </div>
   );
 }
@@ -159,7 +176,7 @@ function Name({
   );
 }
 
-function Change() {
+function Change({ onBuild }: { onBuild?: () => void }) {
   const layoutId = useUi((s) => s.layoutId);
   const touched = useUi(
     (s) => !!s.layouts[s.layoutId] && !s.ownLayouts.some((l) => l.id === s.layoutId),
@@ -169,6 +186,16 @@ function Change() {
   const { arrange, resetLayout, saveLayout } = useUi.getState();
   return (
     <div className="flex flex-wrap items-center gap-1 border-t border-line px-1 pt-2 pb-0.5">
+      <Button
+        size="xs"
+        variant="secondary"
+        onClick={() => {
+          useUi.getState().startBuilding("current");
+          onBuild?.();
+        }}
+      >
+        <Hammer /> Build your own
+      </Button>
       {naming ? (
         <Name
           start={`${layoutName(layoutId)} 2`}

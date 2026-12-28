@@ -378,6 +378,7 @@ async fn execute_one(
                 (ctx.chat.id.clone(), b.msg.id.clone(), call.id.clone());
             let app = ctx.app.clone();
             let shots = undo::before(ctx.state, &ctx.roots.write, &plan.command).await;
+            let apart = tools::outside::before(&plan.command, &plan.cwd, &ctx.roots.write).await;
             let mut res = tools::shell::run(&plan, ctx.cancel, move |text| {
                 emit(
                     &app,
@@ -406,6 +407,10 @@ async fn execute_one(
                 o.output.push_str(&undo::note(&names));
                 let diffs = undo::diffs(&changed, |p| ctx.roots.display(p));
                 undo::put_in(&mut o.meta, changed.len(), diffs);
+            }
+            let apart = tools::outside::after(apart).await;
+            if let Ok(o) = &mut res {
+                undo::put_in(&mut o.meta, apart.len(), undo::outside_diffs(&apart));
             }
             res
         }

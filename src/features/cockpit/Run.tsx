@@ -1,19 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { meterTone } from "@/components/ui/meter";
 import { TodoList } from "@/features/chat/parts/TodoCard";
 import { Delta, describeCall } from "@/features/chat/parts/ToolCalls";
 import { RunClock, useRunning } from "@/features/chat/RunClock";
 import { useSeconds } from "@/hooks/useSeconds";
 import { clock } from "@/lib/clock";
-import { compactNumber, formatContext, formatMoney } from "@/lib/format";
-import { ipc } from "@/lib/ipc";
-import { inTauri } from "@/lib/platform";
-import { type Sum, summarize } from "@/lib/stats";
+import { compactNumber, formatContext, formatMoney, usageCost } from "@/lib/format";
+import { summarize } from "@/lib/stats";
 import { lastTodos } from "@/lib/todos";
-import type { Chat, ModelInfo, TodoItem } from "@/lib/types";
+import type { Chat, Message, ModelInfo, TodoItem } from "@/lib/types";
 import { type Doing, workOf } from "@/lib/work";
 import { useChats } from "@/stores/chats";
 import { useUi } from "@/stores/ui";
+import { pricedBy, useUsage, useUsageReport } from "@/stores/usage";
 import { Dial, Key, Shelf } from "./Dial";
 import { Big, Under } from "./Limits";
 
@@ -77,8 +76,9 @@ export function Run({ chat, model }: { chat: Chat; model?: ModelInfo }) {
           </Fact>
         )}
         {work.written > 0 && <Fact name="Written">{compactNumber(work.written)} tokens</Fact>}
+        <ChatCost messages={messages} />
       </dl>
-      <Today status={chat.status} />
+      <Today />
       <Elsewhere chatId={chat.id} />
       {todos && todos.length > 0 && <Plan items={todos} live={live} />}
     </>
@@ -103,6 +103,22 @@ function Fact({
       <dd className="ml-auto text-fg tabular-nums">{children}</dd>
     </div>
   );
+}
+
+function ChatCost({ messages }: { messages?: Message[] }) {
+  const models = useChats((s) => s.models);
+  const prices = useUsage((s) => s.prices);
+  const cost = useMemo(
+    () =>
+      (messages ?? []).reduce((sum, m) => {
+        if (!m.usage || !m.providerId || !m.model) return sum;
+        const p = pricedBy(prices, models, { providerId: m.providerId, modelId: m.model });
+        return sum + (p ? usageCost(m.usage, p.price) : 0);
+      }, 0),
+    [messages, models, prices],
+  );
+  if (cost < 0.005) return null;
+  return <Fact name="This chat at API prices">{formatMoney(cost)}</Fact>;
 }
 
 function Now({ doing, live }: { doing?: Doing; live: boolean }) {
@@ -173,39 +189,20 @@ function Elsewhere({ chatId }: { chatId?: string }) {
   );
 }
 
-function useToday(status?: string): Sum | null {
-  const [sum, setSum] = useState<Sum | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a finished run adds to the numbers
-  useEffect(() => {
-    if (!inTauri) return;
-    let gone = false;
-    const midnight = new Date().setHours(0, 0, 0, 0);
-    ipc
-      .usageSlots(midnight)
-      .then((slots) => {
-        if (!gone) setSum(summarize(slots, useChats.getState().models, "7").total);
-      })
-      .catch(() => {});
-    return () => {
-      gone = true;
-    };
-  }, [status]);
-  return sum;
-}
-
-function Today({ status }: { status?: string }) {
-  const sum = useToday(status);
+function Today() {
+  const report = useUsageReport();
+  const sum = useMemo(() => report && summarize(report.slots, report.sources, "1").total, [report]);
   if (!sum || sum.replies === 0) return null;
   return (
     <button
       type="button"
       onClick={() => useUi.getState().setView("stats")}
-      title="Open Usage"
+      title={`Open Usage${sum.cost > 0 ? `. ${formatMoney(sum.cost)} at API prices` : ""}`}
       className="cockpit-extra pointer-events-auto -mx-1.5 mt-0.5 flex w-[calc(100%+12px)] items-baseline gap-2 rounded-[5px] px-1.5 py-1 text-ui transition-colors hover:bg-glass-2"
     >
       <span className="text-fg-3">Today</span>
       <span className="ml-auto text-fg tabular-nums">
-        {compactNumber(sum.tokens)} tokens, {sum.replies} {sum.replies === 1 ? "reply" : "replies"}
+        {compactNumber(sum.tokens)} tokens
         {sum.cost > 0 && `, ${formatMoney(sum.cost)}`}
       </span>
     </button>

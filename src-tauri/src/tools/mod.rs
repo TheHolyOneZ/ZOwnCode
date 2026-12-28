@@ -5,6 +5,7 @@ pub mod git;
 pub mod guard;
 pub mod index;
 pub mod memory;
+pub mod outside;
 pub mod patch;
 pub mod search;
 pub mod shell;

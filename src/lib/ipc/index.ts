@@ -16,6 +16,7 @@ import type {
   Chat,
   ChatTools,
   CheckSettings,
+  Clash,
   CommitDone,
   CommitRepo,
   ContextReport,
@@ -36,8 +37,10 @@ import type {
   LocalOverview,
   LocalPlaces,
   McpAccess,
+  McpSeen,
   McpServer,
   McpTool,
+  MediaAbout,
   MediaHelper,
   MediaOverview,
   Memory,
@@ -45,6 +48,7 @@ import type {
   Message,
   ModelInfo,
   ModelOverride,
+  ModelPrice,
   ModelRef,
   Moved,
   NewAgent,
@@ -54,9 +58,11 @@ import type {
   OwnCommand,
   OwnCopy,
   Place,
+  PlaceResult,
   PlanAccount,
   PlanKind,
   PlanUsage,
+  Playable,
   Preview,
   Project,
   ProjectOverview,
@@ -75,6 +81,8 @@ import type {
   SkillCandidate,
   SkillDetail,
   SkillSource,
+  SpeechEvent,
+  SpeechStatus,
   StoreDetail,
   StoreModel,
   StoreSort,
@@ -82,8 +90,9 @@ import type {
   TerminalInfo,
   TextSearch,
   ToolCall,
-  UsageSlot,
+  UsageReport,
   UserInput,
+  WidgetOutput,
   Workflow,
   WorkflowRun,
 } from "@/lib/types";
@@ -147,7 +156,11 @@ export const ipc = {
   planPin: (id: string) => invoke<PlanAccount>("plan_pin", { id }),
   planRebind: (id: string) => invoke<PlanAccount>("plan_rebind", { id }),
   providerSpend: () => invoke<ProviderSpend[]>("provider_spend"),
-  usageSlots: (since: number) => invoke<UsageSlot[]>("usage_slots", { since }),
+  usageReport: (since: number) => invoke<UsageReport>("usage_report", { since }),
+  listPrices: () => invoke<Record<string, ModelPrice>>("list_prices"),
+  mcpOverview: (look: boolean) => invoke<McpSeen[]>("mcp_overview", { look }),
+  runWidget: (command: string, folder?: string) =>
+    invoke<WidgetOutput>("run_widget", { command, folder }),
 
   addProject: (path: string) => invoke<Project>("add_project", { path }),
   updateProject: (project: Project) => invoke<Project>("update_project", { project }),
@@ -288,7 +301,8 @@ export const ipc = {
     invoke<void>("set_chat_tools", { chatId, tools }),
   listMcpServers: () => invoke<McpServer[]>("list_mcp_servers"),
   saveMcpServers: (servers: McpServer[]) => invoke<void>("save_mcp_servers", { servers }),
-  testMcpServer: (server: McpServer) => invoke<McpTool[]>("test_mcp_server", { server }),
+  testMcpServer: (server: McpServer, renew = true) =>
+    invoke<McpTool[]>("test_mcp_server", { server, renew }),
   mcpAccess: (id: string) => invoke<McpAccess>("mcp_access", { id }),
   setMcpHeaders: (id: string, headers: Record<string, string>) =>
     invoke<McpAccess>("set_mcp_headers", { id, headers }),
@@ -395,6 +409,27 @@ export const fileIpc = {
     invoke<TextSearch>("search_text", { root, query, ...options }),
   locate: (names: string[], projectIds: string[], chatId?: string) =>
     invoke<(string | null)[]>("locate_files", { names, projectIds, chatId }),
+  place: (paths: string[], folder: string, moves: boolean, clash: Clash) =>
+    invoke<PlaceResult>("place_entries", { paths, folder, moves, clash }),
+  dragOut: (paths: string[], done: Channel<boolean>) => invoke<void>("drag_out", { paths, done }),
+};
+
+export const playIpc = {
+  open: (path: string) => invoke<Playable>("play_file", { path }),
+  close: (url: string) => invoke<void>("stop_playing", { url }),
+  about: (path: string) => invoke<MediaAbout>("about_media", { path }),
+  convert: (url: string, progress: Channel<number>) =>
+    invoke<string>("convert_media", { url, progress }),
+};
+
+export const speechIpc = {
+  status: () => invoke<SpeechStatus>("speech_status"),
+  install: (progress: Channel<[number, number]>) => invoke<void>("install_speech", { progress }),
+  stopInstall: () => invoke<void>("stop_speech_install"),
+  remove: () => invoke<void>("remove_speech"),
+  start: (events: Channel<SpeechEvent>) => invoke<void>("start_speech", { events }),
+  finish: () => invoke<void>("finish_speech"),
+  cancel: () => invoke<void>("cancel_speech"),
 };
 
 export const previewIpc = {
@@ -410,6 +445,8 @@ export const onDesktopRequest = (fn: () => void): Promise<UnlistenFn> => listen(
 
 export const onDesktopChanged = (fn: () => void): Promise<UnlistenFn> =>
   listen("desktop://changed", fn);
+
+export const onMcpSeen = (fn: () => void): Promise<UnlistenFn> => listen("mcp://seen", fn);
 
 export const onTerminalEvent = (fn: (e: TerminalEvent) => void): Promise<UnlistenFn> =>
   listen<TerminalEvent>("terminal://event", (e) => fn(e.payload));

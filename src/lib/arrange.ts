@@ -1,5 +1,8 @@
 export type ChatLayout = "focused" | "wide" | "cockpit";
-export type PanelId = "changes" | "terminal" | "files" | "editor" | "plan" | "limits" | "run";
+export type PanelKind = "changes" | "terminal" | "files" | "editor" | "plan" | "limits" | "run";
+export type WidgetKind = "tools" | "cost" | "drain" | "time" | "accounts" | "chats" | "clock";
+export type OwnId = `own:${string}`;
+export type PanelId = PanelKind | WidgetKind | OwnId;
 export type Side = "left" | "right" | "bottom";
 
 export interface Group {
@@ -23,7 +26,7 @@ export interface Arrangement {
   bottom: Dock;
 }
 
-export const PANELS: PanelId[] = [
+export const PANELS: PanelKind[] = [
   "changes",
   "terminal",
   "files",
@@ -32,6 +35,17 @@ export const PANELS: PanelId[] = [
   "limits",
   "run",
 ];
+export const WIDGETS: WidgetKind[] = [
+  "tools",
+  "cost",
+  "drain",
+  "time",
+  "accounts",
+  "chats",
+  "clock",
+];
+export const isOwn = (id: PanelId): id is OwnId => id.startsWith("own:");
+export const isWidget = (id: PanelId): boolean => isOwn(id) || WIDGETS.includes(id as WidgetKind);
 export const SIDES: Side[] = ["left", "right", "bottom"];
 export const MIN_SIDE = 220;
 export const MIN_BOTTOM = 130;
@@ -307,6 +321,30 @@ export function shared(a: Arrangement, side: Side, first: number, ratio: number)
   });
 }
 
+export const EMPTY: Arrangement = {
+  stage: "focused",
+  sidebar: "left",
+  left: none(300),
+  right: dock(340, [], { wide: 560 }),
+  bottom: none(240),
+};
+
+export function emptied(a: Arrangement): Arrangement {
+  const clear = (d: Dock): Dock => ({ ...d, open: false, groups: [] });
+  return { ...a, left: clear(a.left), right: clear(a.right), bottom: clear(a.bottom) };
+}
+
+export const allPanels = (a: Arrangement): PanelId[] =>
+  SIDES.flatMap((s) => a[s].groups.flatMap((g) => g.tabs));
+
+export function swapped(a: Arrangement, side: Side, group: number, by: -1 | 1): Arrangement {
+  const groups = [...a[side].groups];
+  const to = group + by;
+  if (!groups[group] || !groups[to]) return a;
+  [groups[group], groups[to]] = [groups[to], groups[group]];
+  return withDock(a, side, { groups });
+}
+
 export const mirrored = (a: Arrangement): Arrangement => ({
   ...a,
   sidebar: a.sidebar === "left" ? "right" : "left",
@@ -367,11 +405,17 @@ export function fitted(
   return { left: Math.round(left), right: Math.round(right), bottom: Math.round(bottom) };
 }
 
-const isPanel = (x: unknown): x is PanelId => PANELS.includes(x as PanelId);
+const isPanel = (x: unknown): x is PanelId =>
+  typeof x === "string" &&
+  (PANELS.includes(x as PanelKind) || WIDGETS.includes(x as WidgetKind) || /^own:[\w-]+$/.test(x));
 const number = (x: unknown, fallback: number, min: number, max: number) =>
   typeof x === "number" && Number.isFinite(x) ? Math.max(min, Math.min(max, x)) : fallback;
 
-export function cleaned(raw: unknown, fallback: Arrangement): Arrangement {
+export function cleaned(
+  raw: unknown,
+  fallback: Arrangement,
+  known: (id: PanelId) => boolean = () => true,
+): Arrangement {
   if (!raw || typeof raw !== "object") return fallback;
   const r = raw as Partial<Arrangement>;
   const seen = new Set<PanelId>();
@@ -380,7 +424,7 @@ export function cleaned(raw: unknown, fallback: Arrangement): Arrangement {
     const own = fallback[side];
     const groups = (Array.isArray(d.groups) ? d.groups : []).flatMap((g) => {
       const tabs = (Array.isArray(g?.tabs) ? g.tabs : []).filter((t) => {
-        if (!isPanel(t) || seen.has(t)) return false;
+        if (!isPanel(t) || seen.has(t) || !known(t)) return false;
         seen.add(t);
         return true;
       });

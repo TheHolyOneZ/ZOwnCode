@@ -19,6 +19,19 @@ export function timeUntil(ms: number): string {
   return hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
 }
 
+export function timeAgo(at: number, now = Date.now()): string {
+  const mins = Math.floor((now - at) / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 14) return days === 1 ? "yesterday" : `${days} days ago`;
+  const date = new Date(at);
+  const year = date.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
+  return date.toLocaleDateString([], { day: "numeric", month: "short", year });
+}
+
 export interface Turn {
   doneMs: number;
   since?: number;

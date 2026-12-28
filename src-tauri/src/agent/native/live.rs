@@ -6,6 +6,7 @@ use tokio::sync::{Notify, oneshot};
 
 use super::super::inbox::Waiting;
 use super::*;
+use crate::mcp::share::{self, Offer};
 
 const GRACE: Duration = Duration::from_secs(8);
 const RETRY: Duration = Duration::from_secs(2);
@@ -13,6 +14,7 @@ const TRIES: usize = 3;
 const ANSWER: Duration = Duration::from_secs(5);
 const LAST_WORDS: Duration = Duration::from_secs(4);
 const LABEL: usize = 90;
+const LEND: Duration = Duration::from_secs(20);
 
 pub(super) struct Live {
     pub p: Proc,
@@ -31,6 +33,7 @@ pub(super) struct Live {
     pub unread: Vec<Waiting>,
     pub own: Option<String>,
     pub withdrawn: HashMap<String, String>,
+    pub shared: Vec<Offer>,
 }
 
 struct Slot {
@@ -88,6 +91,34 @@ impl Live {
         self.say(json!({ "type": "control_request", "request_id": id, "request": request }))
             .await?;
         Ok(id)
+    }
+
+    pub async fn lend(&mut self, offers: Vec<Offer>, wait: bool) -> AppResult<()> {
+        if offers == self.shared {
+            return Ok(());
+        }
+        let hub = cc::hub().await?;
+        let servers = share::entries(&hub, &offers)?;
+        let id = self
+            .control(json!({ "subtype": "mcp_set_servers", "servers": servers }))
+            .await?;
+        self.shared = offers;
+        if !wait {
+            return Ok(());
+        }
+        let end = tokio::time::Instant::now() + LEND;
+        while let Ok(Some(v)) = tokio::time::timeout_at(end, self.p.events.recv()).await {
+            let reply = &v["response"];
+            if v["type"] == "control_response" && reply["request_id"] == id.as_str() {
+                if reply["subtype"] == "error" {
+                    log::warn!("Claude Code didn't take the tools: {}", reply["error"]);
+                }
+                return Ok(());
+            }
+            self.learn(&v);
+            self.early.push_back(v);
+        }
+        Ok(())
     }
 
     pub fn waits(&self) -> bool {

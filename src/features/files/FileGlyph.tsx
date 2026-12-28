@@ -3,8 +3,10 @@ import {
   FileCode2,
   FileCog,
   FileImage,
+  FileMusic,
   FileTerminal,
   FileText,
+  FileVideoCamera,
   Folder,
   FolderOpen,
 } from "lucide-react";
@@ -12,6 +14,8 @@ import { cn } from "@/lib/cn";
 
 const KINDS: [RegExp, typeof FileText][] = [
   [/\.(png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i, FileImage],
+  [/\.(mp4|m4v|mov|mkv|webm|avi|wmv|flv|mpe?g|ogv|3gp|m2ts|mts)$/i, FileVideoCamera],
+  [/\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff?|mka|weba)$/i, FileMusic],
   [/\.(md|mdx|txt|rst|log|csv|pdf)$|^(readme|license|changelog)/i, FileText],
   [/\.(sh|bash|zsh|fish|ps1|bat|cmd)$/i, FileTerminal],
   [/\.(zip|tar|gz|xz|zst|7z|rar|deb|rpm|appimage)$/i, FileArchive],

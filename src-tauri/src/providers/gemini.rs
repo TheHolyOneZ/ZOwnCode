@@ -209,6 +209,7 @@ pub async fn stream(
                 cache_read_tokens: cached,
                 cache_write_tokens: 0,
                 context_tokens: None,
+                logged: None,
             };
         }
         Ok(true)

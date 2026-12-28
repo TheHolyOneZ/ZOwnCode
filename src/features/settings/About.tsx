@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowUpRight, FolderOpen, Gamepad2, Globe, LayoutGrid } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -6,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ROW } from "@/components/ui/page";
 import { cn } from "@/lib/cn";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { openLink } from "@/lib/openLink";
 import { inTauri } from "@/lib/platform";
 import type { AppInfo } from "@/lib/types";
 import icon from "../../../src-tauri/icons/128x128@2x.png";
@@ -76,7 +76,7 @@ export function About() {
             key={l.url}
             type="button"
             title={l.url}
-            onClick={() => openUrl(l.url).catch((e) => toast.error(errorMessage(e)))}
+            onClick={() => void openLink(l.url)}
             className={cn(
               ROW,
               "group flex w-full items-center gap-3.5 px-4 py-2.5 text-left transition-colors hover:bg-glass",

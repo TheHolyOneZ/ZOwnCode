@@ -2,6 +2,7 @@ import {
   Archive,
   Brain,
   CalendarClock,
+  ChartNoAxesColumn,
   Check,
   ChevronRight,
   FolderMinus,
@@ -31,11 +32,12 @@ import { chatActions, projectActions } from "@/features/projects/actions";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { useMinute } from "@/hooks/useMinute";
 import { cn } from "@/lib/cn";
-import { groupByDate, relativeTime } from "@/lib/format";
+import { compactNumber, formatMoney, groupByDate, relativeTime } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import { modKey } from "@/lib/platform";
 import type { Chat, Project, RunStatus } from "@/lib/types";
 import { leftLine, percentLeft } from "@/lib/usage";
+import { hours } from "@/lib/worktime";
 import { useChats } from "@/stores/chats";
 import { useLocal } from "@/stores/local";
 import { openStudio } from "@/stores/media";
@@ -51,6 +53,7 @@ import {
   useSidebarCollapsed,
   useUi,
 } from "@/stores/ui";
+import { useToday } from "@/stores/usage";
 
 export const Sidebar = memo(function Sidebar() {
   const collapsed = useSidebarCollapsed();
@@ -819,6 +822,7 @@ function Footer() {
         <DownloadStatus />
         <PlanStatus />
         <OllamaStatus />
+        <UsageStatus />
       </div>
       <div className="mt-1 flex items-center gap-0.5 border-t border-line pt-1.5">
         <button
@@ -924,6 +928,40 @@ function PlanStatus() {
   );
 }
 
+function UsageStatus() {
+  const on = useUi((s) => s.view === "stats");
+  const today = useToday()?.total;
+  const used = today && today.tokens + today.cached > 0;
+  return (
+    <button
+      type="button"
+      aria-current={on ? "page" : undefined}
+      title={
+        used
+          ? [
+              `Today: ${compactNumber(today.tokens)} tokens and ${compactNumber(today.cached)} from cache`,
+              today.cost >= 0.005 && `${formatMoney(today.cost)} at API prices`,
+              today.ms > 0 && `${hours(today.ms)} of work`,
+            ]
+              .filter(Boolean)
+              .join("\n")
+          : "Tokens, API prices and work time"
+      }
+      onClick={() => useUi.getState().setView("stats")}
+      className={cn(statusRow, "h-[30px] text-ui", on ? "bg-glass-2 text-fg" : "text-fg-2")}
+    >
+      <ChartNoAxesColumn className="-ml-px size-3.5 shrink-0" strokeWidth={1.9} />
+      Usage
+      {used && (
+        <span className="ml-auto text-2xs text-fg-3 tabular-nums">
+          {compactNumber(today.tokens)} today
+          {today.cost >= 0.005 && `, ${formatMoney(today.cost)}`}
+        </span>
+      )}
+    </button>
+  );
+}
+
 function OllamaStatus() {
   const openSettings = useUi((s) => s.openSettings);
   const status = useOllama((s) => s.status);
@@ -1011,6 +1049,16 @@ function Rail() {
         </ContextActions>
       ))}
       <div className="flex-1" />
+      <Tip label="Usage" side="right">
+        <button
+          type="button"
+          aria-label="Usage"
+          className={railBtn}
+          onClick={() => setView("stats")}
+        >
+          <ChartNoAxesColumn strokeWidth={1.7} />
+        </button>
+      </Tip>
       <Tip label="Memories" side="right">
         <button
           type="button"

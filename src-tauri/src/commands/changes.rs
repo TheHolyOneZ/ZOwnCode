@@ -12,7 +12,7 @@ use crate::domain::{DiffKind, DiffLine, Project};
 use crate::error::{AppError, AppResult};
 use crate::events::{AgentEvent, emit};
 use crate::state::AppState;
-use crate::tools::{diff, search};
+use crate::tools::{diff, guard::Roots, search};
 use crate::worktrees::{self, Worktree};
 
 #[derive(Debug, Serialize, TS)]
@@ -80,12 +80,16 @@ pub async fn list_changes(state: St<'_>, chat_id: String) -> AppResult<Vec<Chang
     Ok(out)
 }
 
+fn belongs(roots: &Roots, path: &Path) -> bool {
+    roots.write.is_empty() || roots.write.iter().any(|r| path.starts_with(r))
+}
+
 fn recorded(state: &AppState, chat_id: &str, copies: &[Worktree]) -> AppResult<Vec<ChangedFile>> {
     let roots = chat_roots(&projects_of(state, chat_id)?);
     let mut out = Vec::new();
     for o in state.db.chat_originals(chat_id)? {
         let path = PathBuf::from(&o.path);
-        if worktrees::owner(copies, &path).is_some() {
+        if worktrees::owner(copies, &path).is_some() || !belongs(&roots, &path) {
             continue;
         }
         let current = std::fs::read(&path).ok();
@@ -184,9 +188,11 @@ pub async fn search_changes(
         }
     }
     aside(&state, move |s| {
+        let roots = chat_roots(&projects_of(s, &chat_id)?);
         let own = s.db.chat_originals(&chat_id)?.into_iter();
         sides.extend(
             own.filter(|o| worktrees::owner(&copies, Path::new(&o.path)).is_none())
+                .filter(|o| belongs(&roots, Path::new(&o.path)))
                 .map(|o| (o.path, o.before)),
         );
         Ok(sides

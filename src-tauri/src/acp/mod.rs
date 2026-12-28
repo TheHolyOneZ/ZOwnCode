@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
 
-use crate::domain::{ModelCaps, ModelInfo, ProviderKind};
+use crate::domain::{Chat, ModelCaps, ModelInfo, ProviderKind};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::events::{AgentEvent, emit};
-use crate::mcp::{self, McpServer};
+use crate::mcp::share;
 use crate::providers::claude_code as cc;
 use crate::providers::profiles;
 use crate::state::AppState;
@@ -214,49 +214,33 @@ pub async fn connect(state: &AppState, provider_id: &str) -> AppResult<(Arc<Conn
     Ok((conn, config))
 }
 
-pub fn shared_servers(state: &AppState, config: &Config, remote: bool) -> Vec<Value> {
+pub async fn shared_servers(
+    state: &Arc<AppState>,
+    config: &Config,
+    chat: &Chat,
+) -> AppResult<(Vec<Value>, Vec<String>)> {
     if !config.share_mcp {
-        return Vec::new();
+        return Ok((Vec::new(), Vec::new()));
     }
-    let servers: Vec<McpServer> = state
-        .db
-        .get_setting(mcp::SETTING)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    servers
+    let hub = cc::hub().await?;
+    let exe = std::env::current_exe()?;
+    let offers = share::offers(state, &share::for_chat(state, chat), None, |_| false);
+    let list = offers
         .iter()
-        .filter(|s| s.enabled)
-        .filter_map(|s| {
-            if let Some(url) = &s.url {
-                let headers: Vec<Value> = mcp::access::Access::load(&state.secrets, &s.id)
-                    .all()
-                    .map(|(k, v)| json!({ "name": k, "value": v }))
-                    .collect();
-                return remote.then(
-                    || json!({ "type": "http", "name": s.name, "url": url, "headers": headers }),
-                );
-            }
-            let mut words = mcp::split_command(&s.command).into_iter();
-            let program = words.next()?;
-            let program = if Path::new(&program).is_absolute() {
-                PathBuf::from(program)
-            } else {
-                cc::locate_bin("", &program, &[])?
-            };
-            let env: Vec<Value> = s
-                .env
-                .iter()
+        .map(|o| {
+            let env: Vec<Value> = cc::bridge_env(&hub, &o.token)
+                .into_iter()
                 .map(|(k, v)| json!({ "name": k, "value": v }))
                 .collect();
-            Some(json!({
-                "name": s.name,
-                "command": program.to_string_lossy(),
-                "args": words.collect::<Vec<_>>(),
+            json!({
+                "name": o.name,
+                "command": exe.to_string_lossy(),
+                "args": [cc::BRIDGE_FLAG],
                 "env": env,
-            }))
+            })
         })
-        .collect()
+        .collect();
+    Ok((list, offers.into_iter().map(|o| o.token).collect()))
 }
 
 pub async fn begin(

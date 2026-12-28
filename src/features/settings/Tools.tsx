@@ -7,7 +7,7 @@ export function Tools() {
     <>
       <Header
         title="Tools"
-        sub="What the agent can use besides your files and commands. It asks before using these, unless you allowed it or the chat is in Full auto."
+        sub="What every model can use besides your files and commands, in Agent and in Native mode. Changes count right away, also in chats that are working. It asks before using these, unless you allowed it or the chat is in Full auto."
       />
       <Group title="Web search">
         <WebSearch />

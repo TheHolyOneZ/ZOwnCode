@@ -72,10 +72,10 @@ export function CreateMenu({ onPick }: { onPick: (kind: MediaKind) => void }) {
           <button
             type="button"
             aria-label="Image / video"
-            className="flex h-7 min-w-7 shrink-0 items-center justify-center gap-1.5 rounded-ctl px-1.5 text-ui whitespace-nowrap text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg data-[state=open]:bg-glass-2 data-[state=open]:text-fg @[560px]:px-2"
+            className="flex h-7 min-w-7 shrink-0 items-center justify-center gap-1.5 rounded-ctl px-1.5 text-ui whitespace-nowrap text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg data-[state=open]:bg-glass-2 data-[state=open]:text-fg @max-[400px]:hidden @[740px]:px-2"
           >
             <ImagePlus className="size-4 shrink-0" strokeWidth={1.8} />
-            <span className="hidden @[560px]:inline">Image / video</span>
+            <span className="hidden @[740px]:inline">Image / video</span>
           </button>
         </MenuTrigger>
       </Tip>

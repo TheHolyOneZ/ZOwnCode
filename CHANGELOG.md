@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.1.3 (2026-12-29)
+
+Build your own layout with widgets, see what you really used and what it would have cost, talk instead of
+typing, and limits that really switch by themselves.
+
+### New
+
+- Voice input. Press the microphone in the message box, or Ctrl+Shift+M, and talk. The text appears when
+  you pause. It runs on your computer, works with every model, and understands English, German and 23 more
+  European languages. It needs one download of about 710 MB.
+- Drag files in the file tree to move them, drag files from your computer into a folder, and drag them out
+  into other apps. Nothing is overwritten without asking, and a move can be undone.
+- Music and videos play next to the chat: mp3, mp4, mkv, wav, flac, webm and more. With ffmpeg installed,
+  formats that can't be played directly are converted.
+
+### Build your own layout
+
+- Open the layout menu in the title bar and press **Build your own**. Start empty or from any layout, then
+  click or drag panels and widgets to the left, the right or below the chat. Nothing changes until you save.
+- Seven widgets are ready to use: Tools, Usage, Chat usage, Work time, Accounts, Chats and Clock.
+- **Chat usage** shows how full the context of a chat is and what each reply used, and which of your chats use
+  the most.
+- **Work time** shows how long your agents worked, by day and by project. Chats that ran side by side are
+  counted for each, and once on the clock.
+- **Tools** keeps an eye on your MCP servers: which ones are active, which version they have, if there's a
+  newer one, when they last changed and what was new, and when they were last used. One click updates or
+  restarts them.
+- Make your own widgets: a note, what a command prints, repeated as often as you like, or a page from your
+  own computer such as localhost:3000.
+
+### Usage that is really right
+
+- Usage has its own place in the sidebar now, with what you used today. Before, it was only in the search.
+- Usage now reads the logs that Claude Code, Codex and Gemini CLI keep themselves. It counts everything you
+  do with them, also in the terminal and before you had ZOwnCode, for each of your accounts. Days whose logs
+  Claude has already deleted are filled up from its own totals.
+- See what all of it would have cost with an API key: by day, by model, by account, and what the money would
+  have gone to. Cache, long prompts and web searches are priced like the real thing.
+- Each reply and each chat shows its cost too. With a plan this is only for the curious, it isn't a bill.
+- A calendar shows on which days you worked, and how many in a row. Work time is there as well, for Claude Code
+  and Codex also from the terminal.
+
+### Tools in every mode
+
+- The servers under Settings > Tools now work in Native mode too, with Claude, Codex and other agents.
+  They don't have to be added to Claude Code or Codex any more.
+- Tools are always up to date. A new or changed server reaches chats that are already working, and a server
+  whose files changed is started again.
+
+### Fixed
+
+- A limit in the middle of a task was often not noticed, so the chat just stopped until you pressed
+  Continue. Now the next account in your list goes on right away.
+- The chat jumped up and down at the end while an agent worked in a tall window.
+- The chat didn't always follow to the end, for example after opening and closing a step.
+- Links open in your browser again. Right-click copies them.
+- Code that a command writes outside the project is shown in the chat. Changes only lists the project.
+- The buttons in the message box no longer overlap when there's little room.
+
 ## 0.1.2 (2026-12-26)
 
 The app stays quick while chats are working, and Claude's own questions and plans work in Native mode.

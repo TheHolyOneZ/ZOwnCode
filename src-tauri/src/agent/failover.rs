@@ -13,7 +13,7 @@ use crate::commands::plans;
 use crate::db::providers::ProviderRow;
 use crate::domain::{
     ApprovalMode, ArchitectConfig, Chat, ChatMode, Effort, Message, ModelInfo, ModelRef, Part,
-    PlanUsage, ProviderKind, Role, SwitchWhy,
+    PlanUsage, ProviderKind, Role, SwitchWhy, UsageWindow,
 };
 use crate::error::{AppError, ErrorKind};
 use crate::events::{AgentEvent, emit};
@@ -155,6 +155,13 @@ fn rests(model: &ModelRef, now: i64) -> bool {
     all.contains_key(&(model.provider_id.clone(), model.model_id.clone()))
 }
 
+fn rests_until(model: &ModelRef, now: i64) -> Option<i64> {
+    resting()
+        .get(&(model.provider_id.clone(), model.model_id.clone()))
+        .copied()
+        .filter(|until| *until > now)
+}
+
 pub fn rested(provider_id: &str) {
     resting().retain(|(id, _), _| id != provider_id);
 }
@@ -178,21 +185,37 @@ fn counts(window: &str, model: &str) -> bool {
         .is_none_or(|only| model.to_lowercase().contains(&only.to_lowercase()))
 }
 
-fn is_full(usage: &PlanUsage, model: &str, mark: f64) -> bool {
+fn is_full(usage: &PlanUsage, model: &str, mark: f64, now: i64) -> bool {
+    let over = |at: Option<i64>| at.is_some_and(|s| s * 1000 <= now);
     if usage.status == "rejected" && usage.windows.iter().all(|w| w.used < 1.0) {
-        return true;
+        return fullest(usage).is_none_or(|w| !over(w.resets_at));
     }
     usage
         .windows
         .iter()
-        .any(|w| w.used >= mark && counts(&w.label, model))
+        .any(|w| w.used >= mark && counts(&w.label, model) && !over(w.resets_at))
 }
 
-fn free_at(usage: &PlanUsage, model: &str, now: i64) -> Option<i64> {
+fn fullest(usage: &PlanUsage) -> Option<&UsageWindow> {
     usage
         .windows
         .iter()
+        .max_by(|a, b| a.used.total_cmp(&b.used))
+}
+
+fn free_at(usage: &PlanUsage, model: &str, now: i64) -> Option<i64> {
+    let full: Vec<&UsageWindow> = usage
+        .windows
+        .iter()
         .filter(|w| w.used >= 1.0 && counts(&w.label, model))
+        .collect();
+    let unsure = usage.status == "rejected" && usage.windows.iter().all(|w| w.used < 1.0);
+    let held = if unsure {
+        fullest(usage).into_iter().collect()
+    } else {
+        full
+    };
+    held.into_iter()
         .filter_map(|w| w.resets_at)
         .map(|s| s * 1000 + 60_000)
         .max()
@@ -344,7 +367,7 @@ fn options(state: &AppState, rules: &LimitRules, from: &ModelRef) -> Vec<Next> {
 fn out(state: &AppState, model: &ModelRef, label: &str, mark: f64) -> bool {
     rests(model, now_ms())
         || plans::saved_usage(state, &model.provider_id)
-            .is_some_and(|u| is_full(&u, &format!("{label} {}", model.model_id), mark))
+            .is_some_and(|u| is_full(&u, &format!("{label} {}", model.model_id), mark, now_ms()))
 }
 
 fn has_way_in(state: &AppState, row: &ProviderRow) -> bool {
@@ -443,6 +466,10 @@ fn reason(e: &AppError, rules: &LimitRules) -> Option<SwitchWhy> {
     }
 }
 
+fn could_be_full(e: &AppError) -> bool {
+    matches!(e.kind, ErrorKind::Provider | ErrorKind::Network)
+}
+
 pub fn wait_until(state: &AppState, chat: &Chat, e: &AppError) -> Option<i64> {
     let rules = rules(state);
     if !rules.on || !rules.wait || e.kind == ErrorKind::Cancelled {
@@ -454,11 +481,9 @@ pub fn wait_until(state: &AppState, chat: &Chat, e: &AppError) -> Option<i64> {
     }
     let now = now_ms();
     let when = |m: &ModelRef, label: &str| {
-        free_at(
-            &plans::saved_usage(state, &m.provider_id)?,
-            &format!("{label} {}", m.model_id),
-            now,
-        )
+        plans::saved_usage(state, &m.provider_id)
+            .and_then(|u| free_at(&u, &format!("{label} {}", m.model_id), now))
+            .or_else(|| rests_until(m, now))
     };
     options(state, &rules, &chat.model)
         .iter()
@@ -583,10 +608,6 @@ impl Relay {
         if cancel.is_cancelled() || e.kind == ErrorKind::Cancelled {
             return false;
         }
-        let fresh = reason(e, &self.rules);
-        let Some(why) = fresh.or(self.why.filter(|_| is_bare(b))) else {
-            return false;
-        };
         let failed = ModelRef {
             provider_id: b
                 .msg
@@ -602,7 +623,8 @@ impl Relay {
         log::info!("a run stopped: {}", e.message);
         let kind = state.db.get_provider(&failed.provider_id).map(|p| p.kind);
         let plan = kind.is_ok_and(catalog::is_plan);
-        if fresh == Some(SwitchWhy::Limit) && plan {
+        let mut fresh = reason(e, &self.rules);
+        if plan && (fresh == Some(SwitchWhy::Limit) || could_be_full(e)) {
             look_again(
                 state,
                 app,
@@ -612,7 +634,14 @@ impl Relay {
             )
             .await;
         }
-        if !out(state, &failed, &name_of(state, &failed), 1.0) {
+        let empty = out(state, &failed, &name_of(state, &failed), 1.0);
+        if plan && empty && fresh.is_none() && could_be_full(e) {
+            fresh = Some(SwitchWhy::Limit);
+        }
+        let Some(why) = fresh.or(self.why.filter(|_| is_bare(b))) else {
+            return false;
+        };
+        if !empty {
             rest(&failed, now_ms() + if plan { REST_PLAN } else { REST_KEY });
         }
         self.go(state, app, chat, b, mode, failed, why, cancel)
@@ -944,9 +973,10 @@ mod tests {
             window("This week", 0.91, Some(2_000)),
             window("This week, Opus", 1.0, Some(9_000)),
         ]);
-        assert!(is_full(&usage, "Claude Opus 5.6 on Main opus", 1.0));
-        assert!(!is_full(&usage, "Claude Sonnet 5.6 sonnet", 1.0));
-        assert!(is_full(&usage, "Claude Sonnet 5.6 sonnet", 0.9));
+        assert!(is_full(&usage, "Claude Opus 5.6 on Main opus", 1.0, 0));
+        assert!(!is_full(&usage, "Claude Sonnet 5.6 sonnet", 1.0, 0));
+        assert!(is_full(&usage, "Claude Sonnet 5.6 sonnet", 0.9, 0));
+        assert!(!is_full(&usage, "opus", 1.0, 9_000_000));
         assert_eq!(free_at(&usage, "opus", 0), Some(9_060_000));
         assert_eq!(free_at(&usage, "sonnet", 0), None);
         assert_eq!(free_at(&usage, "opus", 9_060_000), None);
@@ -955,7 +985,8 @@ mod tests {
             windows: vec![window("This session", 0.7, None)],
             checked_at: 0,
         };
-        assert!(is_full(&unsure, "sonnet", 1.0));
+        assert!(is_full(&unsure, "sonnet", 1.0, 0));
+        assert_eq!(free_at(&unsure, "sonnet", 0), None);
     }
 
     #[test]

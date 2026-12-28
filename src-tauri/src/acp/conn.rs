@@ -67,7 +67,6 @@ pub struct Abilities {
     pub embedded: bool,
     pub logout: bool,
     pub extra_dirs: bool,
-    pub remote_tools: bool,
     pub sign_in: Vec<SignIn>,
 }
 
@@ -85,7 +84,6 @@ impl Abilities {
             embedded: caps["promptCapabilities"]["embeddedContext"].as_bool() == Some(true),
             logout: has(&caps["auth"]["logout"]),
             extra_dirs: has(&session["additionalDirectories"]),
-            remote_tools: caps["mcpCapabilities"]["http"].as_bool() == Some(true),
             sign_in: v["authMethods"]
                 .as_array()
                 .into_iter()
@@ -117,6 +115,7 @@ pub struct Session {
     pub cwd: PathBuf,
     pub options: Vec<AgentOption>,
     pub commands: Vec<AgentCommand>,
+    pub tools: Vec<String>,
     pub terminals: HashMap<String, Arc<Terminal>>,
 }
 

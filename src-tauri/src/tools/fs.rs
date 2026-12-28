@@ -179,6 +179,7 @@ impl WritePlan {
             removed: d.removed,
             lines: d.lines,
             created: self.old.is_none().then_some(true),
+            outside: None,
         }
     }
 

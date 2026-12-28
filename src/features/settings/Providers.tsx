@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronDown, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -8,6 +7,7 @@ import { ROW } from "@/components/ui/page";
 import { cn } from "@/lib/cn";
 import { compactNumber } from "@/lib/format";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { openLink } from "@/lib/openLink";
 import type { ProviderInfo, ProviderKind, ProviderSpend } from "@/lib/types";
 import { useChats } from "@/stores/chats";
 import { usePlan } from "@/stores/plan";
@@ -459,7 +459,7 @@ function ProviderCard({
           </div>
           <button
             type="button"
-            onClick={() => openUrl(keyUrl).catch(() => {})}
+            onClick={() => void openLink(keyUrl)}
             className="self-start text-2xs text-iris hover:underline"
           >
             Get a key
@@ -525,7 +525,7 @@ function CompatForm({ preset, onDone }: { preset: (typeof PRESETS)[number]; onDo
         {preset.keyUrl && (
           <button
             type="button"
-            onClick={() => void openUrl(preset.keyUrl!)}
+            onClick={() => void openLink(preset.keyUrl!)}
             className="mr-auto text-2xs text-iris hover:underline"
           >
             Get a key from {preset.name}

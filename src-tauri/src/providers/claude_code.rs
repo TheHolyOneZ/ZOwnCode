@@ -67,6 +67,13 @@ const MODELS: &[(&str, &str, Version)] = &[
     ("haiku", "claude-haiku-5-5", [2, 1, 293]),
 ];
 
+pub fn real_id(model: &str) -> &str {
+    MODELS
+        .iter()
+        .find(|(alias, ..)| *alias == model)
+        .map_or(model, |(_, id, _)| id)
+}
+
 static WORKDIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn init(data_dir: &Path) {
@@ -907,9 +914,11 @@ async fn serve(hub: Arc<Hub>, stream: TcpStream) {
         .unwrap_or_else(|p| p.into_inner())
         .get(token.trim())
         .cloned();
-    let Some(bridge) = bridge else { return };
+    let shared = crate::mcp::share::pass(token.trim());
+    if bridge.is_none() && shared.is_none() {
+        return;
+    }
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
-    bridge.lock().out = Some(out_tx.clone());
     let writer = tokio::spawn(async move {
         while let Some(line) = out_rx.recv().await {
             if write.write_all(line.as_bytes()).await.is_err()
@@ -920,12 +929,17 @@ async fn serve(hub: Arc<Hub>, stream: TcpStream) {
             }
         }
     });
-    while let Ok(Some(line)) = lines.next_line().await {
-        if let Some(reply) = bridge.handle(&line) {
-            let _ = out_tx.send(reply);
+    if let Some(pass) = shared {
+        crate::mcp::share::serve(pass, lines, out_tx).await;
+    } else if let Some(bridge) = bridge {
+        bridge.lock().out = Some(out_tx.clone());
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(reply) = bridge.handle(&line) {
+                let _ = out_tx.send(reply);
+            }
         }
+        bridge.lock().out = None;
     }
-    bridge.lock().out = None;
     writer.abort();
 }
 
@@ -1270,22 +1284,34 @@ pub(crate) fn write_private(path: &Path, content: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub(crate) fn bridge_config(hub: &Hub, token: &str) -> AppResult<Value> {
-    let exe = std::env::current_exe()?;
-    let mut env = serde_json::Map::new();
-    env.insert(ADDR_ENV.into(), json!(hub.addr));
-    env.insert(TOKEN_ENV.into(), json!(token));
+pub(crate) fn bridge_env(hub: &Hub, token: &str) -> Vec<(String, String)> {
+    let mut env = vec![
+        (ADDR_ENV.to_string(), hub.addr.clone()),
+        (TOKEN_ENV.to_string(), token.to_string()),
+    ];
     for k in ["LD_LIBRARY_PATH", "APPDIR", "APPIMAGE"] {
         if let Ok(v) = std::env::var(k) {
-            env.insert(k.into(), json!(v));
+            env.push((k.to_string(), v));
         }
     }
-    Ok(json!({ "mcpServers": { SERVER: {
+    env
+}
+
+pub(crate) fn bridge_entry(hub: &Hub, token: &str) -> AppResult<Value> {
+    let env: serde_json::Map<String, Value> = bridge_env(hub, token)
+        .into_iter()
+        .map(|(k, v)| (k, json!(v)))
+        .collect();
+    Ok(json!({
         "type": "stdio",
-        "command": exe.to_string_lossy(),
+        "command": std::env::current_exe()?.to_string_lossy(),
         "args": [BRIDGE_FLAG],
         "env": env,
-    }}}))
+    }))
+}
+
+pub(crate) fn bridge_config(hub: &Hub, token: &str) -> AppResult<Value> {
+    Ok(json!({ "mcpServers": { SERVER: bridge_entry(hub, token)? } }))
 }
 
 impl Session {
@@ -1531,6 +1557,26 @@ fn friendly(text: &str, limits: Option<&PlanUsage>) -> String {
     format!("Claude Code: {}", text.trim())
 }
 
+pub(crate) fn synthetic(v: &Value) -> Option<(String, bool)> {
+    if v["message"]["model"] != "<synthetic>" {
+        return None;
+    }
+    let text: String = v["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.trim().is_empty() {
+        return None;
+    }
+    let failed = v["error"].is_string()
+        || v["isApiErrorMessage"] == true
+        || crate::agent::failover::says_limit(&text);
+    Some((text, failed))
+}
+
 pub(crate) fn plan_usage(info: &Value) -> PlanUsage {
     let label = |k: &str| match k {
         "five_hour" => Some("This session"),
@@ -1596,6 +1642,7 @@ async fn pump(s: &mut Session, tx: &EventTx) -> AppResult<()> {
     let mut fates: HashMap<String, Fate> = HashMap::new();
     let mut message_done = false;
     let mut synthetic: Option<String> = None;
+    let mut cut = false;
     let mut produced = false;
     let mut limits: Option<PlanUsage> = None;
 
@@ -1662,6 +1709,7 @@ async fn pump(s: &mut Session, tx: &EventTx) -> AppResult<()> {
                 let e = &v["event"];
                 match e["type"].as_str().unwrap_or_default() {
                     "message_start" => {
+                        cut = false;
                         for id in announced.drain(..) {
                             fates.entry(id).or_insert(Fate::SelfAnswered);
                         }
@@ -1675,6 +1723,7 @@ async fn pump(s: &mut Session, tx: &EventTx) -> AppResult<()> {
                                 .unwrap_or(0),
                             output_tokens: 0,
                             context_tokens: None,
+                            logged: None,
                         };
                     }
                     "content_block_start" => {
@@ -1834,17 +1883,9 @@ async fn pump(s: &mut Session, tx: &EventTx) -> AppResult<()> {
                 }
             }
             "assistant" => {
-                if v["message"]["model"] == "<synthetic>" {
-                    let text: String = v["message"]["content"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|c| c["text"].as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if !text.trim().is_empty() {
-                        synthetic = Some(text);
-                    }
+                if let Some((text, failed)) = self::synthetic(&v) {
+                    synthetic = Some(text);
+                    cut = failed;
                 }
             }
             "system" => {
@@ -1862,10 +1903,10 @@ async fn pump(s: &mut Session, tx: &EventTx) -> AppResult<()> {
             "result" => {
                 s.phase = Phase::Idle;
                 let failed = v["is_error"].as_bool().unwrap_or(false);
-                if failed || (synthetic.is_some() && !produced) {
+                if failed || cut || (synthetic.is_some() && !produced) {
                     let text = v["result"]
                         .as_str()
-                        .filter(|t| !t.trim().is_empty())
+                        .filter(|t| !t.trim().is_empty() && !cut)
                         .map(str::to_owned)
                         .or(synthetic)
                         .unwrap_or_else(|| "The request failed.".into());

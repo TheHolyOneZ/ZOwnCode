@@ -213,7 +213,7 @@ pub fn home(state: &AppState) -> PathBuf {
     state.data_dir.join("engines")
 }
 
-fn program_in(dir: &Path, name: &str) -> Option<PathBuf> {
+pub fn program_in(dir: &Path, name: &str) -> Option<PathBuf> {
     let file = if cfg!(windows) {
         format!("{name}.exe")
     } else {

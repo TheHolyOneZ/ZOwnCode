@@ -10,7 +10,7 @@ use crate::error::{AppError, AppResult, ErrorKind};
 use crate::state::AppState;
 use crate::terminals::{Start, Terminal};
 use crate::tools::shell::CommandPlan;
-use crate::tools::{Outcome, TypedInput, str_arg};
+use crate::tools::{Outcome, TypedInput, outside, str_arg};
 
 const FIRST_LOOK: Duration = Duration::from_secs(8);
 const LONGEST_WAIT: u64 = 300;
@@ -63,6 +63,7 @@ pub(super) async fn start(
     plan: &CommandPlan,
 ) -> AppResult<Outcome> {
     let shots = undo::before(ctx.state, &ctx.roots.write, &plan.command).await;
+    let apart = outside::before(&plan.command, &plan.cwd, &ctx.roots.write).await;
     let t = ctx.state.terminals.start(
         ctx.app,
         Start {
@@ -94,6 +95,8 @@ pub(super) async fn start(
     out.output.push_str(&undo::note(&names));
     let diffs = undo::diffs(&changed, |p| ctx.roots.display(p));
     undo::put_in(&mut out.meta, changed.len(), diffs);
+    let apart = outside::after(apart).await;
+    undo::put_in(&mut out.meta, apart.len(), undo::outside_diffs(&apart));
     Ok(out)
 }
 

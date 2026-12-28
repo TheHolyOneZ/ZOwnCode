@@ -76,6 +76,8 @@ pub struct Folder {
 pub enum FileKind {
     Text,
     Image,
+    Sound,
+    Video,
     Binary,
     TooLarge,
 }
@@ -445,6 +447,14 @@ fn opened(path: &Path) -> AppResult<OpenFile> {
     if !meta.is_file() {
         return Ok(out);
     }
+    if let Some(video) = crate::player::plays(path) {
+        out.kind = if video {
+            FileKind::Video
+        } else {
+            FileKind::Sound
+        };
+        return Ok(out);
+    }
     let picture = media_type(path);
     let most = if picture.is_some() {
         MAX_IMAGE
@@ -608,7 +618,7 @@ pub async fn trash_entry(state: St<'_>, path: String) -> AppResult<()> {
     .await
 }
 
-fn may_go(state: &AppState, p: &Path) -> AppResult<()> {
+pub(super) fn may_go(state: &AppState, p: &Path) -> AppResult<()> {
     let holds = |inner: &Path| inner.starts_with(p);
     let needed = p.parent().is_none()
         || home().is_some_and(|h| holds(&h))

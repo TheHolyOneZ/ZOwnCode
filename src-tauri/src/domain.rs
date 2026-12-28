@@ -383,6 +383,9 @@ pub enum ToolMeta {
         #[ts(optional)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         created: Option<bool>,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outside: Option<bool>,
     },
     Matches {
         count: u32,
@@ -513,6 +516,9 @@ pub struct FileDiff {
     pub added: u32,
     pub removed: u32,
     pub lines: Vec<DiffLine>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -943,6 +949,9 @@ pub struct Usage {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<u64>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq)]

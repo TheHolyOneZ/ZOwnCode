@@ -4,12 +4,16 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import {
   type Arrangement,
   cleaned,
+  EMPTY,
   type Fit,
   fitted,
+  isOwn,
   isVisible,
   isWide,
+  type OwnId,
   type PanelId,
   PRESETS,
+  removed,
   SIDES,
   type Side,
   shown,
@@ -37,6 +41,25 @@ export type SidebarState = "auto" | "open" | "closed";
 export interface OwnLayout {
   id: string;
   label: string;
+}
+
+export type OwnKind = "note" | "command" | "page";
+
+export interface OwnWidget {
+  id: OwnId;
+  kind: OwnKind;
+  name: string;
+  text?: string;
+  command?: string;
+  every?: number;
+  url?: string;
+}
+
+export interface Building {
+  id?: string;
+  label: string;
+  draft: Arrangement;
+  made: OwnId[];
 }
 
 export type SettingsSection =
@@ -67,6 +90,14 @@ interface UiState {
   layoutId: string;
   layouts: Record<string, Arrangement>;
   ownLayouts: OwnLayout[];
+  ownWidgets: Record<string, OwnWidget>;
+  building: Building | null;
+  startBuilding: (from: "empty" | "current" | { id: string }) => void;
+  nameBuilding: (label: string) => void;
+  finishBuilding: () => void;
+  cancelBuilding: () => void;
+  saveWidget: (w: Omit<OwnWidget, "id"> & { id?: OwnId }) => OwnId;
+  deleteWidget: (id: OwnId) => void;
   awayDocks: Side[];
   bigPanel: PanelId | null;
   reading: Partial<Record<PanelId, boolean>>;
@@ -161,9 +192,9 @@ export const DEFAULT_LAYOUT = "cockpit";
 const MADE = new Map(PRESETS.map((p) => [p.id, p.make()]));
 const plain = MADE.get(DEFAULT_LAYOUT) as Arrangement;
 
-type Placed = Pick<UiState, "layoutId" | "layouts">;
+type Placed = Pick<UiState, "layoutId" | "layouts"> & { building?: Building | null };
 export const arrangementOf = (s: Placed): Arrangement =>
-  s.layouts[s.layoutId] ?? MADE.get(s.layoutId) ?? plain;
+  s.building?.draft ?? s.layouts[s.layoutId] ?? MADE.get(s.layoutId) ?? plain;
 
 export function usualSize(side: Side, wide: boolean): number {
   const own = MADE.get(useUi.getState().layoutId) ?? plain;
@@ -171,8 +202,22 @@ export function usualSize(side: Side, wide: boolean): number {
   return wide ? dock.wide : dock.size;
 }
 
-const placed = (s: UiState, a: Arrangement): Partial<UiState> =>
-  a === arrangementOf(s) ? {} : { layouts: { ...s.layouts, [s.layoutId]: a } };
+const placed = (s: UiState, a: Arrangement): Partial<UiState> => {
+  if (a === arrangementOf(s)) return {};
+  if (s.building) return { building: { ...s.building, draft: a } };
+  return { layouts: { ...s.layouts, [s.layoutId]: a } };
+};
+
+const freshName = (s: Pick<UiState, "ownLayouts">, wanted: string) => {
+  const taken = new Set([...s.ownLayouts, ...PRESETS].map((l) => l.label));
+  if (!taken.has(wanted)) return wanted;
+  let n = 2;
+  while (taken.has(`${wanted} ${n}`)) n += 1;
+  return `${wanted} ${n}`;
+};
+
+const labelOf = (s: Pick<UiState, "ownLayouts">, id: string) =>
+  s.ownLayouts.find((l) => l.id === id)?.label ?? PRESETS.find((p) => p.id === id)?.label ?? "";
 
 const without = <T>(map: Record<string, T>, key: string) => {
   const { [key]: _, ...rest } = map;
@@ -201,16 +246,80 @@ export const useUi = create<UiState>()(
       layoutId: DEFAULT_LAYOUT,
       layouts: {},
       ownLayouts: [],
+      ownWidgets: {},
+      building: null,
+      startBuilding: (from) =>
+        set((s) => {
+          const own = typeof from === "object" ? from.id : undefined;
+          const draft =
+            from === "empty"
+              ? EMPTY
+              : arrangementOf({ layoutId: own ?? s.layoutId, layouts: s.layouts });
+          const label = own ? labelOf(s, own) : freshName(s, "My layout");
+          return {
+            building: { id: own, label, draft, made: [] },
+            view: "chat",
+            bigPanel: null,
+            settingsOpen: false,
+            paletteOpen: false,
+          };
+        }),
+      nameBuilding: (label) =>
+        set((s) => (s.building ? { building: { ...s.building, label } } : {})),
+      finishBuilding: () =>
+        set((s) => {
+          if (!s.building) return {};
+          const { draft, id: own } = s.building;
+          const id = own ?? newId();
+          const label = s.building.label.trim() || freshName(s, "My layout");
+          return {
+            building: null,
+            layoutId: id,
+            layouts: { ...s.layouts, [id]: draft },
+            ownLayouts: own
+              ? s.ownLayouts.map((l) => (l.id === own ? { ...l, label } : l))
+              : [...s.ownLayouts, { id, label }],
+            awayDocks: [],
+          };
+        }),
+      cancelBuilding: () =>
+        set((s) => {
+          const ownWidgets = { ...s.ownWidgets };
+          for (const id of s.building?.made ?? []) delete ownWidgets[id];
+          return { building: null, ownWidgets };
+        }),
+      saveWidget: (w) => {
+        const id = w.id ?? (`own:${newId()}` as OwnId);
+        set((s) => ({
+          ownWidgets: { ...s.ownWidgets, [id]: { ...w, id } },
+          building:
+            s.building && !w.id ? { ...s.building, made: [...s.building.made, id] } : s.building,
+        }));
+        return id;
+      },
+      deleteWidget: (id) =>
+        set((s) => ({
+          ownWidgets: without(s.ownWidgets, id),
+          layouts: Object.fromEntries(
+            Object.entries(s.layouts).map(([k, a]) => [k, removed(a, id)]),
+          ),
+          building: s.building && { ...s.building, draft: removed(s.building.draft, id) },
+          bigPanel: s.bigPanel === id ? null : s.bigPanel,
+        })),
       awayDocks: [],
       bigPanel: null,
       reading: {},
       setLayout: (layoutId) =>
-        set((s) => ({
-          layoutId,
-          bigPanel: null,
-          awayDocks: [],
-          sidebar: s.sidebar === "open" ? "auto" : s.sidebar,
-        })),
+        set((s) =>
+          s.building
+            ? {}
+            : {
+                layoutId,
+                bigPanel: null,
+                awayDocks: [],
+                sidebar: s.sidebar === "open" ? "auto" : s.sidebar,
+              },
+        ),
       arrange: (change) => set((s) => placed(s, change(arrangementOf(s)))),
       resetLayout: () =>
         set((s) => ({ layouts: without(s.layouts, s.layoutId), awayDocks: [], bigPanel: null })),
@@ -332,11 +441,16 @@ export const useUi = create<UiState>()(
         const layouts = Object.fromEntries(
           Object.entries(kept.layouts ?? {}).map(([id, a]) => [
             id,
-            cleaned(a, MADE.get(id) ?? plain),
+            cleaned(a, MADE.get(id) ?? plain, (p) => !isOwn(p) || !!kept.ownWidgets?.[p]),
           ]),
         );
         const known = MADE.has(kept.layoutId) || !!layouts[kept.layoutId];
-        return { ...kept, layouts, layoutId: known ? kept.layoutId : DEFAULT_LAYOUT };
+        return {
+          ...kept,
+          building: null,
+          layouts,
+          layoutId: known ? kept.layoutId : DEFAULT_LAYOUT,
+        };
       },
       storage: createJSONStorage(() => {
         try {
@@ -352,6 +466,7 @@ export const useUi = create<UiState>()(
         layoutId: s.layoutId,
         layouts: s.layouts,
         ownLayouts: s.ownLayouts,
+        ownWidgets: s.ownWidgets,
         awayDocks: s.awayDocks,
         effects: s.effects,
         background: s.background,

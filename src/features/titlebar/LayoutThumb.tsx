@@ -75,6 +75,39 @@ function Inside({ id, r }: { id: PanelId; r: Rect }) {
           {bar(r, 5.2 + i * 4.8, wide * [0.5, 0.7, 0.4][i % 3], "var(--line-3)", 1.6, 9)}
         </g>
       ));
+    case "cost":
+    case "drain":
+    case "time":
+      return [0.4, 0.7, 0.5, 0.9, 0.6, 1].map((v, i) => {
+        const w = wide / 8;
+        const h = Math.max(2, (r.h - 12) * v);
+        return (
+          <rect
+            key={v}
+            x={r.x + 4 + i * w * 1.36}
+            y={r.y + r.h - 5 - h}
+            width={w}
+            height={h}
+            rx={0.8}
+            fill={i === 5 ? "var(--iris)" : "var(--line-3)"}
+          />
+        );
+      });
+    case "tools":
+    case "chats":
+      return list.map((i) => (
+        <g key={i}>
+          <circle
+            cx={r.x + 5.5}
+            cy={r.y + 6 + i * 4.8}
+            r={1.2}
+            fill={i % 3 === 2 ? "var(--amber)" : "var(--mint)"}
+          />
+          {bar(r, 5.2 + i * 4.8, wide * [0.6, 0.45, 0.7][i % 3], "var(--line-3)", 1.6, 9)}
+        </g>
+      ));
+    case "clock":
+      return bar(r, r.h / 2 - 2, wide * 0.5, "var(--fg-3)", 4, wide * 0.25 + 4);
     case "limits":
     case "run": {
       const size = Math.min(r.w, r.h) * 0.3;
@@ -91,6 +124,8 @@ function Inside({ id, r }: { id: PanelId; r: Rect }) {
         />
       );
     }
+    default:
+      return list.map((i) => bar(r, 5 + i * 4.4, wide * [0.8, 0.6, 0.72, 0.4][i % 4]));
   }
 }
 

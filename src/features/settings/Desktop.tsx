@@ -8,6 +8,7 @@ import { isMac } from "@/lib/platform";
 import type { DesktopState, OnClose } from "@/lib/types";
 import { useDesktop } from "@/stores/desktop";
 import { Group, Header, Row, Rows } from "./parts";
+import { Voice } from "./Voice";
 
 export function Desktop() {
   const state = useDesktop((s) => s.state);
@@ -16,6 +17,7 @@ export function Desktop() {
     <>
       <Header title="Desktop" sub="How ZOwnCode fits in with the rest of your system." />
       {state && <Options state={state} />}
+      <Voice />
     </>
   );
 }

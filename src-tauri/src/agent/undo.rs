@@ -75,17 +75,26 @@ pub fn diffs(changes: &[Change], shown: impl Fn(&Path) -> String) -> Vec<FileDif
                 added: d.added,
                 removed: d.removed,
                 lines: d.lines,
+                outside: None,
             }
         })
         .collect()
+}
+
+pub fn outside_diffs(changes: &[Change]) -> Vec<FileDiff> {
+    let mut list = diffs(changes, |p| p.to_string_lossy().into_owned());
+    for d in &mut list {
+        d.outside = Some(true);
+    }
+    list
 }
 
 pub fn put_in(meta: &mut Option<ToolMeta>, count: usize, list: Vec<FileDiff>) {
     if let Some(ToolMeta::Command { changed, files, .. }) = meta
         && count > 0
     {
-        *changed = Some(count as u32);
-        *files = Some(list);
+        *changed = Some(changed.unwrap_or_default() + count as u32);
+        files.get_or_insert_default().extend(list);
     }
 }
 

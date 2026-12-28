@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod app;
 pub mod attach;
+pub mod carry;
 pub mod changes;
 pub mod chats;
 pub mod checks;
@@ -23,7 +24,9 @@ pub mod rewind;
 pub mod search;
 pub mod settings;
 pub mod skills;
+pub mod speech;
 pub mod terminals;
+pub mod widgets;
 pub mod workflows;
 pub mod worktrees;
 

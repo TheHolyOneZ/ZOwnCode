@@ -2,13 +2,25 @@ import { useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { compactNumber, formatMoney } from "@/lib/format";
 import { type DayUse, ticks } from "@/lib/stats";
+import { hours } from "@/lib/worktime";
 
-export type Measure = "tokens" | "cost";
+export type Measure = "tokens" | "cost" | "ms";
+
+const HOUR = 3_600_000;
+const NAME: Record<Measure, string> = { cost: "Cost", tokens: "Tokens", ms: "Work time" };
 
 const HEIGHT = 190;
+const AXIS_W = "w-12";
 
 export const shown = (measure: Measure, n: number) =>
-  measure === "cost" ? formatMoney(n) : compactNumber(n);
+  measure === "cost" ? formatMoney(n) : measure === "ms" ? hours(n) : compactNumber(n);
+
+const mark = (measure: Measure, v: number) =>
+  measure === "cost"
+    ? `$${Number(v.toFixed(4)).toLocaleString("en-US")}`
+    : measure === "ms"
+      ? `${Number((v / HOUR).toFixed(2))}h`
+      : compactNumber(v);
 
 export function dayName(d: DayUse, step: number, long = false): string {
   const date = new Date(d.start);
@@ -32,7 +44,8 @@ export function DayChart({
 }) {
   const [at, setAt] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const axis = ticks(Math.max(...days.map((d) => d[measure])));
+  const unit = measure === "ms" ? HOUR : 1;
+  const axis = ticks(Math.max(...days.map((d) => d[measure])) / unit).map((v) => v * unit);
   const top = axis.at(-1) || 1;
   const every = Math.max(1, Math.ceil(days.length / 8));
   const hovered = at === null ? undefined : days[at];
@@ -41,7 +54,7 @@ export function DayChart({
     <div className="flex gap-2.5">
       <div
         aria-hidden="true"
-        className="relative w-10 shrink-0 text-right text-2xs text-fg-4 tabular-nums"
+        className={cn(AXIS_W, "relative shrink-0 text-right text-2xs text-fg-4 tabular-nums")}
         style={{ height: HEIGHT }}
       >
         {axis.map((v) => (
@@ -50,9 +63,7 @@ export function DayChart({
             className="absolute right-0 translate-y-1/2 leading-none"
             style={{ bottom: `${(v / top) * 100}%` }}
           >
-            {measure === "cost" && v > 0 && v < 0.1
-              ? `$${Number(v.toFixed(4))}`
-              : shown(measure, v)}
+            {mark(measure, v)}
           </span>
         ))}
       </div>
@@ -66,7 +77,7 @@ export function DayChart({
           aria-label={
             hovered
               ? `${dayName(hovered, step, true)}: ${shown(measure, hovered[measure])}`
-              : `${measure === "cost" ? "Cost" : "Tokens"} by ${step > 1 ? "week" : "day"}`
+              : `${NAME[measure]} by ${step > 1 ? "week" : "day"}`
           }
           onKeyDown={(e) => {
             const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
@@ -130,16 +141,18 @@ function Readout({ day, step, at }: { day: DayUse; step: number; at: number }) {
     [compactNumber(day.read), "read"],
     [compactNumber(day.written), "written"],
     [compactNumber(day.cached), "from cache"],
-    [String(day.replies), day.replies === 1 ? "reply" : "replies"],
   ];
-  if (day.cost > 0) lines.push([formatMoney(day.cost), "with API keys"]);
+  if (day.replies > 0)
+    lines.push([day.replies.toLocaleString(), day.replies === 1 ? "reply" : "replies"]);
+  if (day.ms > 0) lines.push([hours(day.ms), "of work"]);
+  if (day.cost > 0) lines.push([formatMoney(day.cost), "at API prices"]);
   return (
     <div
       className="glass-strong pointer-events-none absolute top-0 z-10 w-44 rounded-card px-3 py-2.5 text-ui"
       style={at > 0.5 ? { right: `${(1 - at) * 100 + 2}%` } : { left: `${at * 100 + 2}%` }}
     >
       <p className="pb-1.5 text-fg-3">{dayName(day, step, true)}</p>
-      {day.replies === 0 && day.tokens === 0 ? (
+      {day.tokens + day.cached + day.ms === 0 ? (
         <p className="text-fg-2">Nothing used</p>
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">

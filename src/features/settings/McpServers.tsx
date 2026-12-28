@@ -39,10 +39,10 @@ const kindOf = (e: unknown) =>
 function useConnection() {
   const [status, setStatus] = useState<Status>(IDLE);
 
-  const test = async (server: McpServer, signIn = true): Promise<boolean> => {
+  const test = async (server: McpServer, signIn = true, renew = true): Promise<boolean> => {
     setStatus({ state: "testing" });
     try {
-      setStatus({ state: "ok", tools: await ipc.testMcpServer(server) });
+      setStatus({ state: "ok", tools: await ipc.testMcpServer(server, renew) });
       return true;
     } catch (e) {
       const own = signIn && !!server.url && kindOf(e) === "auth";
@@ -205,6 +205,12 @@ function ServerRow({
         .catch(() => {});
   }, [server.id, server.url, status.state]);
 
+  const asked = JSON.stringify(server);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: look once, and again after an edit
+  useEffect(() => {
+    if (inTauri && server.enabled) void test(server, true, false);
+  }, [asked]);
+
   const signOut = async () => {
     try {
       setAccess(await ipc.signOutMcpServer(server.id));
@@ -244,7 +250,7 @@ function ServerRow({
           onClick={() => void test(server)}
           disabled={status.state === "testing" || status.state === "signing"}
         >
-          {status.state === "testing" && <Loader2 className="animate-spin" />} Test
+          {status.state === "testing" && <Loader2 className="animate-spin" />} Refresh
         </Button>
         <Switch
           checked={server.enabled}

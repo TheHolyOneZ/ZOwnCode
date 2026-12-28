@@ -17,9 +17,9 @@ export function changedIn(parts: Part[]): Changed {
   for (const p of parts) {
     if (p.type !== "tool" || p.call.status !== "done") continue;
     const m = p.call.meta;
-    if (m?.kind === "diff") count(m.path, m.added, m.removed);
+    if (m?.kind === "diff" && !m.outside) count(m.path, m.added, m.removed);
     if (m?.kind === "patch" || m?.kind === "command")
-      for (const f of m.files ?? []) count(f.path, f.added, f.removed);
+      for (const f of m.files ?? []) if (!f.outside) count(f.path, f.added, f.removed);
   }
   return { ...sum, files: files.size };
 }

@@ -36,10 +36,10 @@ import { alternatives } from "@/lib/alternatives";
 import { copy, copyText } from "@/lib/clipboard";
 import { turnOf } from "@/lib/clock";
 import { cn } from "@/lib/cn";
+import { firstToKeep } from "@/lib/follow";
 import { basename, compactNumber, formatDuration, formatMoney, usageCost } from "@/lib/format";
 import { saysLimit } from "@/lib/limits";
 import { A_WORD, orderIn, sameMedia } from "@/lib/media";
-import { findModel } from "@/lib/models";
 import { hasWork, isWake } from "@/lib/parts";
 import { freeAgain, resetTime } from "@/lib/resets";
 import { cutAt, startOf } from "@/lib/tail";
@@ -52,6 +52,7 @@ import { useLimits } from "@/stores/limits";
 import { useMediaModel } from "@/stores/media";
 import { usePlanAccount } from "@/stores/plan";
 import { useUi } from "@/stores/ui";
+import { pricedBy, useUsage } from "@/stores/usage";
 import { pausedRun, useWorkflows } from "@/stores/workflows";
 import { Markdown } from "./parts/Markdown";
 import { MemoryChip } from "./parts/MemoryChip";
@@ -436,12 +437,14 @@ function ImageThumb({
 
 const AssistantMessage = memo(function AssistantMessage({
   message,
+  unit,
   skip,
   live,
   last,
   busy,
 }: {
   message: Message;
+  unit: number;
   skip: number;
   live: boolean;
   last: boolean;
@@ -522,11 +525,14 @@ const AssistantMessage = memo(function AssistantMessage({
           )}
           {blocks.slice(skip).map((b, at) => {
             const i = at + skip;
-            return b.kind === "explore" ? (
-              <ExploreGroup key={i} calls={b.calls} />
-            ) : (
-              <div key={i} className={b.part.type === "text" ? "py-1.5" : undefined}>
-                <PartView part={b.part} streaming={live && i === blocks.length - 1} />
+            const words = b.kind === "part" && b.part.type === "text";
+            return (
+              <div key={i} data-unit={unit + i} className={words ? "py-1.5" : undefined}>
+                {b.kind === "explore" ? (
+                  <ExploreGroup calls={b.calls} />
+                ) : (
+                  <PartView part={b.part} streaming={live && i === blocks.length - 1} />
+                )}
               </div>
             );
           })}
@@ -674,6 +680,8 @@ const FIRST = 14;
 const STEP = 16;
 const MOST_SPARE = 60;
 const TRIM_EVERY_MS = 900;
+const AHEAD = 900;
+const SLACK = 700;
 
 const sizeOf = (m: Message) => (m.role === "user" ? 1 : Math.max(1, blocksOf(m.parts).length));
 
@@ -700,6 +708,17 @@ function useTail(sizes: number[], scroller: RefObject<HTMLElement | null>, all: 
     fromBottom.current = null;
   }, [from]);
 
+  const filled = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fill the first screen before it is drawn
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const top = sentinel.current?.getBoundingClientRect().top;
+    if (filled.current || !el || top === undefined || el.clientHeight === 0) return;
+    if (from > 0 && top > el.getBoundingClientRect().top - AHEAD)
+      moveRef.current(Math.max(0, from - STEP));
+    else filled.current = true;
+  }, [from]);
+
   useEffect(() => {
     if (!all || from === 0) return;
     const timer = setTimeout(() => moveRef.current(Math.max(0, from - STEP * 4)), 0);
@@ -713,21 +732,28 @@ function useTail(sizes: number[], scroller: RefObject<HTMLElement | null>, all: 
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) moveRef.current(Math.max(0, from - STEP));
       },
-      { root: scroller.current, rootMargin: "900px 0px 0px 0px" },
+      { root: scroller.current, rootMargin: `${AHEAD}px 0px 0px 0px` },
     );
     io.observe(el);
     return () => io.disconnect();
   }, [from, scroller]);
 
   const long = !all && tail - from >= MOST_SPARE;
-  const tailRef = useRef(tail);
-  tailRef.current = tail;
+  const fromRef = useRef(from);
+  fromRef.current = from;
   useEffect(() => {
     const el = scroller.current;
     if (!el || !long) return;
     const timer = setInterval(() => {
       const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-      if (atEnd && !window.getSelection()?.toString()) moveRef.current(tailRef.current);
+      if (!atEnd || window.getSelection()?.toString()) return;
+      const edge = el.getBoundingClientRect().top - AHEAD - SLACK;
+      const rows = [...el.querySelectorAll<HTMLElement>("[data-unit]")].map((r) => ({
+        unit: Number(r.dataset.unit),
+        top: r.getBoundingClientRect().top,
+      }));
+      const keep = firstToKeep(rows, edge);
+      if (keep !== null && keep - fromRef.current >= STEP) moveRef.current(keep);
     }, TRIM_EVERY_MS);
     return () => clearInterval(timer);
   }, [long, scroller]);
@@ -800,7 +826,11 @@ export function MessageList({
           m.id === firstKept && summary ? (
             <SummaryDivider key={`summary-${m.id}`} summary={summary} />
           ) : null,
-          <div key={m.id} className={cn(gap(m, shown[i - 1]))}>
+          <div
+            key={m.id}
+            data-unit={m.role === "user" ? startOf(sizes, first + i) : undefined}
+            className={cn(gap(m, shown[i - 1]))}
+          >
             {stepOf(m) ? (
               <StepHead
                 message={m}
@@ -816,6 +846,7 @@ export function MessageList({
             ) : (
               <AssistantMessage
                 message={m}
+                unit={startOf(sizes, first + i)}
                 skip={i === 0 ? skip : 0}
                 live={live && m.id === lastId}
                 last={m.id === lastId}
@@ -840,21 +871,22 @@ function UsageNote({
   providerId?: string | null;
   modelId?: string | null;
 }) {
-  const price = useChats(
-    (s) => s.models.find((m) => m.providerId === providerId && m.modelId === modelId)?.price,
-  );
-  const models = useChats((s) => (helpers.length ? s.models : null));
+  const models = useChats((s) => s.models);
+  const prices = useUsage((s) => s.prices);
+  const ref = providerId && modelId ? { providerId, modelId } : undefined;
+  const own = pricedBy(prices, models, ref);
   const helped = helpers.reduce((sum, h) => {
-    const p = models && findModel(models, h.model)?.price;
+    const p = pricedBy(prices, models, h.model)?.price;
     return sum + (p ? usageCost(h.usage, p) : 0);
   }, 0);
-  const cost = (price ? usageCost(usage, price) : 0) + helped;
+  const cost = (own ? usageCost(usage, own.price) : 0) + helped;
+  const about = own?.plan ? "with an API key. Your plan covers it" : "at list price";
   const input = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
   const cached =
     usage.cacheReadTokens > 0 ? `, ${compactNumber(usage.cacheReadTokens)} from cache` : "";
   return (
     <Tip
-      label={`${input.toLocaleString()} tokens read${cached}, ${usage.outputTokens.toLocaleString()} written${cost > 0 ? `, about ${formatMoney(cost)} at list price${helped > 0 ? ` with helpers (${formatMoney(helped)})` : ""}` : ""}`}
+      label={`${input.toLocaleString()} tokens read${cached}, ${usage.outputTokens.toLocaleString()} written${cost > 0 ? `, about ${formatMoney(cost)} ${about}${helped > 0 ? ` with helpers (${formatMoney(helped)})` : ""}` : ""}`}
     >
       <span className="ml-1 self-center text-2xs text-fg-4 tabular-nums">
         {compactNumber(input)} in, {compactNumber(usage.outputTokens)} out

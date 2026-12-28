@@ -8,6 +8,8 @@ import { cn } from "@/lib/cn";
 import { modKey } from "@/lib/platform";
 import { useChats } from "@/stores/chats";
 import { MAX_TREE, MIN_TREE, TREE_W, useFiles } from "@/stores/files";
+import { ClashDialog } from "./ClashDialog";
+import { useCarry } from "./carry";
 import { CloseDialog, DocView } from "./DocView";
 import { FinderBox, Found } from "./Finder";
 import { PlacePicker } from "./PlacePicker";
@@ -126,6 +128,7 @@ export function Workspace({
     }
   };
 
+  const dropHere = useCarry((s) => s.over?.kind === "folder" && s.over.path === root);
   const showTree = part !== "doc" && (part === "tree" || beside || pane === "tree" || !doc);
   const Empty = part === "doc" ? FileCode2 : FolderTree;
   const showDoc = part !== "tree" && !!doc && (part === "doc" || beside || pane === "doc");
@@ -187,7 +190,14 @@ export function Workspace({
             )}
           </div>
           <FinderBox box={finder} query={query} onQuery={setQuery} />
-          <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+          <div
+            data-tree-scroll
+            data-drop-folder={root ?? undefined}
+            className={cn(
+              "min-h-0 flex-1 overflow-y-auto px-1.5 pb-2",
+              dropHere && "shadow-[inset_0_0_0_1px_var(--iris)]",
+            )}
+          >
             {root &&
               (query.trim() ? (
                 <Found root={root} query={query} version={fresh} />
@@ -225,6 +235,7 @@ export function Workspace({
         )
       )}
       <CloseDialog />
+      {part !== "doc" && <ClashDialog />}
     </div>
   );
 }

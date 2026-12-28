@@ -11,12 +11,14 @@ export function LayoutMenu() {
   const layoutId = useUi((s) => s.layoutId);
   useUi((s) => s.ownLayouts);
   const stage = useUi((s) => s.layoutId === "cockpit" && !s.roomy);
-  const label = layoutName(layoutId);
+  const building = useUi((s) => !!s.building);
+  const label = building ? "Building" : layoutName(layoutId);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
+          disabled={building}
           aria-label={`Layout: ${label}`}
           className="flex h-7 items-center gap-1.5 rounded-ctl px-2 text-ui text-fg-3 transition-colors hover:bg-glass-2 hover:text-fg data-[state=open]:bg-glass-2 data-[state=open]:text-fg"
         >
@@ -32,7 +34,7 @@ export function LayoutMenu() {
             <Shortcut keys={[modKey, "Shift", "L"]} />
           </span>
         </div>
-        <LayoutPicker />
+        <LayoutPicker onBuild={() => setOpen(false)} />
         {stage && (
           <p className="mx-1 mt-1.5 text-2xs leading-relaxed text-fg-3">
             There's no room for the instruments right now. They come back when the window is wider

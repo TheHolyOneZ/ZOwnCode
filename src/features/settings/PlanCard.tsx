@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowUp, Check, Copy, Loader2, LogIn, Pencil, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -9,6 +8,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { copy } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { errorMessage } from "@/lib/ipc";
+import { openLink } from "@/lib/openLink";
 import { behind, joined } from "@/lib/plan";
 import type { PlanAccount, PlanKind, PlanUsage } from "@/lib/types";
 import { percentLeft, resetLabel, windowName } from "@/lib/usage";
@@ -221,11 +221,7 @@ function AccountCard({ account }: { account: PlanAccount }) {
   let actions: React.ReactNode;
   if (!status.installed)
     actions = (
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={() => openUrl(info.installUrl).catch(() => {})}
-      >
+      <Button variant="secondary" size="sm" onClick={() => void openLink(info.installUrl)}>
         Get {info.tool}
       </Button>
     );

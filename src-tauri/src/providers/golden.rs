@@ -178,6 +178,7 @@ fn usage(input: u64, output: u64, read: u64, write: u64) -> StreamEvent {
         cache_read_tokens: read,
         cache_write_tokens: write,
         context_tokens: None,
+        logged: None,
     })
 }
 

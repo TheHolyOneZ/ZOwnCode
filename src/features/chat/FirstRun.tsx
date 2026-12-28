@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { HardDriveDownload, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -7,6 +6,7 @@ import { FIELD } from "@/components/ui/page";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/cn";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { openLink } from "@/lib/openLink";
 import { inTauri } from "@/lib/platform";
 import type { PlanKind, ProviderKind } from "@/lib/types";
 import { useChats } from "@/stores/chats";
@@ -106,11 +106,7 @@ function PlanRow({ kind }: { kind: PlanKind }) {
   else if (!status.installed) {
     line = `Have ${info.tiers}? Install ${info.tool} and ZOwnCode can use your plan.`;
     action = (
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={() => openUrl(info.installUrl).catch(() => {})}
-      >
+      <Button variant="secondary" size="sm" onClick={() => void openLink(info.installUrl)}>
         Get {info.tool}
       </Button>
     );
@@ -280,7 +276,7 @@ function CloudRow() {
       <div className="mt-2.5 flex items-center gap-4 text-2xs">
         <button
           type="button"
-          onClick={() => openUrl(fp.keyUrl).catch(() => {})}
+          onClick={() => void openLink(fp.keyUrl)}
           className="text-iris hover:underline"
         >
           Get {/^[AEIOU]/.test(PROVIDER_LABEL[kind]) ? "an" : "a"} {PROVIDER_LABEL[kind]} key

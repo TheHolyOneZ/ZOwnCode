@@ -716,6 +716,7 @@ function react(e: AgentEvent) {
       ipc
         .listModels()
         .then((models) => useChats.getState().setModels(models))
+        .then(() => window.dispatchEvent(new Event("zown:models")))
         .catch(() => {});
       break;
     case "workflow_changed":

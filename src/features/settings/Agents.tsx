@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ChevronDown,
   Copy,
@@ -18,6 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { envPatch, parseEnv } from "@/lib/agentOptions";
 import { cn } from "@/lib/cn";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { openLink } from "@/lib/openLink";
 import type { AgentInfo, AgentListing } from "@/lib/types";
 import { useAgents } from "@/stores/agents";
 import { AgentOptionRows, useAgentChoices } from "../composer/AgentOptions";
@@ -177,7 +177,7 @@ function Listing({ listing: l }: { listing: AgentListing }) {
               <button
                 type="button"
                 aria-label={`Open the ${l.name} website`}
-                onClick={() => openUrl(l.website ?? "").catch(() => {})}
+                onClick={() => void openLink(l.website ?? "")}
                 className="text-fg-4 transition-colors hover:text-fg-2"
               >
                 <ExternalLink className="size-3" />

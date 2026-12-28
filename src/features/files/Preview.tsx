@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,6 +17,7 @@ import { Handle } from "@/components/ui/handle";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
 import { errorMessage, previewIpc } from "@/lib/ipc";
+import { openLink } from "@/lib/openLink";
 import { inTauri } from "@/lib/platform";
 import { isWebFile, type PageMessage, readMessage, whereTo } from "@/lib/preview";
 import type { Preview as Served } from "@/lib/types";
@@ -126,7 +126,7 @@ export function Preview({ path, root }: { path: string; root: string | null }) {
       if (now - asked.current < 1500) return;
       asked.current = now;
       toast(`Open ${new URL(m.url).host} in your browser?`, {
-        action: { label: "Open", onClick: () => void openUrl(m.url).catch(() => {}) },
+        action: { label: "Open", onClick: () => void openLink(m.url) },
       });
       return;
     }
@@ -252,11 +252,7 @@ export function Preview({ path, root }: { path: string; root: string | null }) {
             size="icon-sm"
             aria-label="Open in your browser"
             disabled={!served}
-            onClick={() =>
-              openUrl(own && served ? served.origin + at : src).catch((e) =>
-                toast.error(errorMessage(e)),
-              )
-            }
+            onClick={() => void openLink(own && served ? served.origin + at : src)}
             className={tool}
           >
             <ExternalLink />

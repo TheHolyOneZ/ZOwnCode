@@ -26,6 +26,7 @@ use crate::domain::{
 };
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::events::{AgentEvent, emit};
+use crate::mcp::share::{self, Offer};
 use crate::providers::claude_code::{self as cc, Account};
 use crate::providers::{
     ProviderConfig, StopReason, StreamEvent, WireMessage, WirePart, codex as cx,
@@ -265,6 +266,7 @@ fn diff_meta(path: &str, before: Option<&[u8]>, after: &[u8]) -> ToolMeta {
         removed: d.removed,
         lines: d.lines,
         created: before.is_none().then_some(true),
+        outside: None,
     }
 }
 
@@ -435,6 +437,7 @@ struct Native<'a> {
     extra: Vec<PathBuf>,
     before: HashMap<String, (String, Option<Vec<u8>>)>,
     shots: HashMap<String, tokio::task::JoinHandle<Vec<Shot>>>,
+    apart: HashMap<String, tokio::task::JoinHandle<tools::outside::Watched>>,
     trail: Vec<Shot>,
     started: HashMap<String, Instant>,
     always: HashSet<String>,
@@ -444,6 +447,7 @@ struct Native<'a> {
         mpsc::UnboundedReceiver<Compared>,
     ),
     comparing: usize,
+    lent: HashMap<String, String>,
 }
 
 struct Compared {
@@ -454,6 +458,80 @@ struct Compared {
 }
 
 impl Native<'_> {
+    fn offers(&mut self, gate: Option<&share::Gate>, taken: &[String]) -> Vec<Offer> {
+        let servers = share::for_chat(self.state, self.chat);
+        let offers = share::offers(self.state, &servers, gate, |n| taken.iter().any(|t| t == n));
+        self.lent = offers
+            .iter()
+            .zip(&servers)
+            .map(|(o, s)| (o.name.clone(), s.name.clone()))
+            .collect();
+        offers
+    }
+
+    fn rule_of(&self, raw: &str) -> Option<String> {
+        let (server, tool) = raw.strip_prefix("mcp__")?.split_once("__")?;
+        Some(format!("{}/{tool}", self.lent.get(server)?))
+    }
+
+    fn always_allowed(&self, rule: &str) -> bool {
+        self.state
+            .db
+            .approval_prefixes(&self.chat.project_ids, "mcp")
+            .is_ok_and(|all| all.iter().any(|r| r == rule))
+    }
+
+    async fn allow_tool(&mut self, b: &mut MessageBuilder, ask: share::Ask) {
+        let rule = format!("{}/{}", ask.server, ask.tool);
+        if self.always_allowed(&rule) {
+            let _ = ask.answer.send(Ok(()));
+            return;
+        }
+        let known = b.msg.parts.iter().rev().find_map(|p| match p {
+            crate::domain::Part::Tool { call }
+                if call.status == ToolStatus::Running
+                    && matches!(&call.meta, Some(ToolMeta::Mcp { tool, .. }) if *tool == ask.tool) =>
+            {
+                Some(call.id.clone())
+            }
+            _ => None,
+        });
+        let own = known.is_none();
+        let id = known.unwrap_or_else(|| {
+            let id = format!("ask_{}", crate::util::new_id().replace('-', ""));
+            let name = format!("mcp__{}__{}", ask.server, ask.tool);
+            self.open(b, &id, &name, ask.args.clone());
+            id
+        });
+        let meta = ToolMeta::Mcp {
+            server: ask.server.clone(),
+            tool: ask.tool.clone(),
+        };
+        let said = match self.decide(b, &id, Some(meta)).await {
+            None => Err("The user stopped the run.".to_string()),
+            Some(Decision::Deny { note }) => {
+                let text = denied(note);
+                update_call(self.app, b, &id, |c| {
+                    c.status = ToolStatus::Denied;
+                    c.error = Some(text.clone());
+                });
+                Err(text)
+            }
+            Some(d) => {
+                if matches!(d, Decision::AlwaysAllow) {
+                    let _ = self.state.db.add_approval_rule(None, "mcp", &rule);
+                }
+                update_call(self.app, b, &id, |c| c.status = ToolStatus::Running);
+                if own {
+                    self.finish(b, &id, "", false, None);
+                }
+                Ok(())
+            }
+        };
+        let _ = ask.answer.send(said);
+        keep(self.state, b);
+    }
+
     fn own_window(&self) -> Option<i64> {
         self.state
             .db
@@ -554,6 +632,12 @@ impl Native<'_> {
             );
         }
         if name == "run_command"
+            && !self.apart.contains_key(id)
+            && let Some(command) = input["command"].as_str().filter(|c| !c.is_empty())
+        {
+            self.watch_outside(id, command);
+        }
+        if name == "run_command"
             && self.trail.is_empty()
             && !self.shots.contains_key(id)
             && let Some(command) = input["command"].as_str().filter(|c| !c.is_empty())
@@ -594,8 +678,23 @@ impl Native<'_> {
         }
     }
 
+    fn watch_outside(&mut self, id: &str, command: &str) {
+        let (command, cwd, roots) = (command.to_string(), self.cwd.clone(), self.roots());
+        let task =
+            tokio::spawn(async move { tools::outside::before(&command, &cwd, &roots).await });
+        if let Some(old) = self.apart.insert(id.to_string(), task) {
+            old.abort();
+        }
+    }
+
     async fn files_watched(&mut self, id: &str, command: &str) {
         self.watch_files(id, command);
+        self.watch_outside(id, command);
+        if let Some(task) = self.apart.remove(id) {
+            let seen = task.await.unwrap_or_default();
+            self.apart
+                .insert(id.to_string(), tokio::spawn(async move { seen }));
+        }
         if let Some(task) = self.shots.remove(id) {
             let shots = task.await.unwrap_or_default();
             self.shots
@@ -604,21 +703,30 @@ impl Native<'_> {
     }
 
     fn save_changes(&mut self, message_id: &str, id: &str) {
-        let Some(task) = self.shots.remove(id) else {
+        let (task, apart) = (self.shots.remove(id), self.apart.remove(id));
+        if task.is_none() && apart.is_none() {
             return;
-        };
+        }
         let (state, app) = (self.state.clone(), self.app.clone());
         let (chat, message, call) = (self.chat.id.clone(), message_id.to_string(), id.to_string());
         let (cwd, tell) = (self.cwd.clone(), self.compared.0.clone());
         self.comparing += 1;
         tokio::spawn(async move {
-            let shots = task.await.unwrap_or_default();
+            let apart = match apart {
+                Some(task) => tools::outside::after(task.await.unwrap_or_default()).await,
+                None => Vec::new(),
+            };
+            let shots = match task {
+                Some(task) => task.await.unwrap_or_default(),
+                None => Vec::new(),
+            };
             let changes = undo::after(&state, &app, [&chat, &message, &call], &shots).await;
-            let files = undo::diffs(&changes, |p| relative(&cwd, &p.to_string_lossy()));
+            let mut files = undo::diffs(&changes, |p| relative(&cwd, &p.to_string_lossy()));
+            files.extend(undo::outside_diffs(&apart));
             let _ = tell.send(Compared {
                 message,
                 call,
-                count: changes.len(),
+                count: changes.len() + apart.len(),
                 files,
             });
         });
@@ -717,7 +825,13 @@ impl Native<'_> {
                         chat_id: self.chat.id.clone(),
                     },
                 );
-                meta = Some(diff_meta(&self.shown(&path), before.as_deref(), &after));
+                let mut diff = diff_meta(&self.shown(&path), before.as_deref(), &after);
+                if let ToolMeta::Diff { outside, .. } = &mut diff
+                    && !self.roots().iter().any(|r| Path::new(&path).starts_with(r))
+                {
+                    *outside = Some(true);
+                }
+                meta = Some(diff);
             }
         }
         update_call(self.app, b, id, |c| {
@@ -917,7 +1031,11 @@ impl Native<'_> {
         let input = args["input"].clone();
         let allow = json!({ "behavior": "allow", "updatedInput": input }).to_string();
         let command = input["command"].as_str().unwrap_or_default().to_string();
-        if self.always.contains(&raw) || (raw == "Bash" && self.command_allowed(&command)) {
+        let rule = self.rule_of(&raw);
+        if self.always.contains(&raw)
+            || (raw == "Bash" && self.command_allowed(&command))
+            || rule.as_ref().is_some_and(|r| self.always_allowed(r))
+        {
             if raw == "Bash"
                 && let Some(id) = args["tool_use_id"].as_str()
             {
@@ -975,7 +1093,11 @@ impl Native<'_> {
             }),
             r => r.strip_prefix("mcp__").and_then(|rest| {
                 rest.split_once("__").map(|(server, tool)| ToolMeta::Mcp {
-                    server: server.to_string(),
+                    server: self
+                        .lent
+                        .get(server)
+                        .cloned()
+                        .unwrap_or_else(|| server.to_string()),
                     tool: tool.to_string(),
                 })
             }),
@@ -989,10 +1111,7 @@ impl Native<'_> {
         };
         match decision {
             Decision::Deny { note } => {
-                let msg = match note.filter(|n| !n.trim().is_empty()) {
-                    Some(n) => format!("The user denied this action and said: {n}"),
-                    None => "The user denied this action. Ask what they'd like instead, or try another approach.".into(),
-                };
+                let msg = denied(note);
                 update_call(self.app, b, &id, |c| {
                     c.status = ToolStatus::Denied;
                     c.error = Some(msg.clone());
@@ -1007,6 +1126,8 @@ impl Native<'_> {
                 if matches!(d, Decision::AlwaysAllow) {
                     if raw == "Bash" {
                         self.allow_command(&command);
+                    } else if let Some(rule) = &rule {
+                        let _ = self.state.db.add_approval_rule(None, "mcp", rule);
                     } else {
                         self.always.insert(raw.clone());
                     }
@@ -1020,6 +1141,16 @@ impl Native<'_> {
         }
         keep(self.state, b);
         Ok(())
+    }
+}
+
+fn denied(note: Option<String>) -> String {
+    match note.filter(|n| !n.trim().is_empty()) {
+        Some(n) => format!("The user denied this action and said: {n}"),
+        None => {
+            "The user denied this action. Ask what they'd like instead, or try another approach."
+                .into()
+        }
     }
 }
 
@@ -1155,6 +1286,7 @@ async fn start_claude(n: &Native<'_>, resume: Option<&str>) -> AppResult<Live> {
         unread: Vec::new(),
         own: None,
         withdrawn: HashMap::new(),
+        shared: Vec::new(),
     })
 }
 
@@ -1182,6 +1314,8 @@ async fn claude(
         l.approval = n.chat.approval_mode;
     }
     l.chat = n.chat.clone();
+    let offers = n.offers(None, &[]);
+    l.lend(offers, blocks.is_some()).await?;
     let result = converse(n, b, &mut l, blocks).await;
     n.show_last_changes(b).await;
     match &result {
@@ -1204,6 +1338,7 @@ struct Turn {
     stop: Option<StopReason>,
     produced: bool,
     synthetic: Option<String>,
+    cut: bool,
 }
 
 async fn converse(
@@ -1225,6 +1360,7 @@ async fn converse(
     n.remember(&session, &b.msg.id);
 
     let mut heard = n.state.inbox.listen();
+    let mut news = crate::mcp::changes();
     let mut limits: Option<PlanUsage> = None;
     let mut unread_until: Option<tokio::time::Instant> = None;
     let Turn {
@@ -1233,6 +1369,7 @@ async fn converse(
         mut stop,
         mut produced,
         mut synthetic,
+        mut cut,
     } = Turn::default();
     loop {
         let until = unread_until.unwrap_or_else(tokio::time::Instant::now);
@@ -1258,6 +1395,13 @@ async fn converse(
                 }
                 for w in n.state.inbox.take(&chat) {
                     l.hand(w, &n.cfg.id).await?;
+                }
+                continue;
+            }
+            Ok(id) = news.recv() => {
+                if id == crate::mcp::ALL {
+                    let offers = n.offers(None, &[]);
+                    l.lend(offers, false).await?;
                 }
                 continue;
             }
@@ -1313,6 +1457,7 @@ async fn converse(
                 let e = &v["event"];
                 match e["type"].as_str().unwrap_or_default() {
                     "message_start" => {
+                        cut = false;
                         let u = &e["message"]["usage"];
                         usage = Usage {
                             input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
@@ -1322,6 +1467,7 @@ async fn converse(
                                 .unwrap_or(0),
                             output_tokens: 0,
                             context_tokens: None,
+                            logged: Some(true),
                         };
                     }
                     "content_block_start" => {
@@ -1478,17 +1624,9 @@ async fn converse(
                 keep(n.state, b);
             }
             "assistant" => {
-                if v["message"]["model"] == "<synthetic>" {
-                    let text: String = v["message"]["content"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|c| c["text"].as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if !text.trim().is_empty() {
-                        synthetic = Some(text);
-                    }
+                if let Some((text, failed)) = cc::synthetic(&v) {
+                    synthetic = Some(text);
+                    cut = failed;
                 }
             }
             "system" => {
@@ -1509,10 +1647,10 @@ async fn converse(
             }
             "result" => {
                 let failed = v["is_error"].as_bool().unwrap_or(false);
-                if failed || (synthetic.is_some() && !produced) {
+                if failed || cut || (synthetic.is_some() && !produced) {
                     let text = v["result"]
                         .as_str()
-                        .filter(|t| !t.trim().is_empty())
+                        .filter(|t| !t.trim().is_empty() && !cut)
                         .map(str::to_owned)
                         .or(synthetic)
                         .or_else(|| {
@@ -1546,6 +1684,7 @@ async fn converse(
                         stop,
                         produced,
                         synthetic,
+                        cut,
                     } = Turn::default();
                     continue;
                 }
@@ -1603,6 +1742,19 @@ async fn codex(
     ));
     cmd.arg("-c")
         .arg(format!("model_reasoning_summary={}", cx::toml_str("auto")));
+    let (gate, mut asks) = mpsc::unbounded_channel();
+    let gated = n.chat.approval_mode != ApprovalMode::FullAuto;
+    let offers = n.offers(gated.then_some(&gate), &cx::own_servers(&account));
+    let _lent = gated.then(|| share::Lent::new(&offers));
+    drop(gate);
+    if !offers.is_empty() {
+        let hub = cc::hub().await?;
+        for o in &offers {
+            for (key, value) in cx::server_settings(&o.name, &hub, &o.token)? {
+                cmd.arg("-c").arg(format!("{key}={value}"));
+            }
+        }
+    }
     use base64::Engine;
     for (i, (media, data)) in images.iter().enumerate() {
         let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
@@ -1657,6 +1809,10 @@ async fn codex(
                     return Err(p.exit_error("Codex"));
                 }
             },
+            Some(ask) = asks.recv() => {
+                n.allow_tool(b, ask).await;
+                continue;
+            }
         };
         let item = &v["item"];
         let key = item["id"].as_str().unwrap_or_default().to_string();
@@ -1789,8 +1945,13 @@ async fn codex(
                         a => a.clone(),
                     };
                     n.open(b, &key, &name, input);
+                    let server = item["server"].as_str().unwrap_or_default();
                     let meta = ToolMeta::Mcp {
-                        server: item["server"].as_str().unwrap_or_default().to_string(),
+                        server: n
+                            .lent
+                            .get(server)
+                            .map_or(server, String::as_str)
+                            .to_string(),
                         tool: item["tool"].as_str().unwrap_or_default().to_string(),
                     };
                     update_call(n.app, b, &key, |c| c.meta = Some(meta));
@@ -1861,6 +2022,7 @@ async fn codex(
                         .saturating_sub(before.cache_read_tokens),
                     cache_write_tokens: 0,
                     context_tokens: now.map(|t| t.context),
+                    logged: Some(true),
                 };
                 n.ev(b, StreamEvent::Usage(used));
                 n.show_last_changes(b).await;
@@ -2049,11 +2211,13 @@ pub(super) async fn run(
         extra,
         before: HashMap::new(),
         shots: HashMap::new(),
+        apart: HashMap::new(),
         trail: Vec::new(),
         started: HashMap::new(),
         always: HashSet::new(),
         compared: mpsc::unbounded_channel(),
         comparing: 0,
+        lent: HashMap::new(),
     };
     if matches!(mode, RunMode::Wake) {
         let result = match n.cfg.kind {
@@ -2070,6 +2234,10 @@ pub(super) async fn run(
         }
         return result;
     }
+    let (to, id) = (app.clone(), chat.id.clone());
+    share::warm(state, share::for_chat(state, chat), move |text| {
+        super::turn::notice(&to, &id, Some(text));
+    });
     let mut attempt = past.resume.clone();
     let mut steered: Option<(String, WireMessage)> = None;
     loop {

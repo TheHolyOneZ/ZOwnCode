@@ -473,6 +473,7 @@ impl PatchPlan {
                         added: d.added,
                         removed: d.removed,
                         lines: d.lines,
+                        outside: None,
                     }
                 })
                 .collect(),

@@ -25,6 +25,7 @@ const MESSAGE: Keys = [
   ["Send message, or queue it", ["↵"]],
   ["Edit the last queued message", ["↑"]],
   ["New line", ["Shift", "↵"]],
+  ["Talk instead of typing", [modKey, "Shift", "M"]],
   ["Stop the agent", ["Esc"]],
 ];
 

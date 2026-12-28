@@ -140,3 +140,14 @@ export const parseHeaders = (text: string): Record<string, string> =>
       .filter((l) => l.indexOf(":") > 0)
       .map((l) => [l.slice(0, l.indexOf(":")).trim(), l.slice(l.indexOf(":") + 1).trim()]),
   );
+
+const RUNNER =
+  /^((?:\S*[\\/])?(?:npx|bunx|pnpx|uvx|pnpm dlx|npm exec|bun x)(?:\.cmd|\.exe)?\s+(?:-\S+\s+)*)(["']?)(@?[^\s"'@=]+)((?:@|==)[^\s"']+)?(["']?)(?=\s|$)/;
+
+export function withNewest(command: string): string {
+  if (/\s--(python|with|index|registry)\s/.test(command)) return command;
+  return command.replace(
+    RUNNER,
+    (_, lead, open, name, _version, close) => `${lead}${open}${name}@latest${close}`,
+  );
+}

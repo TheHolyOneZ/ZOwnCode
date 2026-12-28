@@ -1,6 +1,6 @@
+import { openLink } from "@/lib/openLink";
 import "@xterm/xterm/css/xterm.css";
 import { Channel } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -9,7 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ILink, type IMarker, Terminal } from "@xterm/xterm";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
-import { errorMessage, fileIpc, ipc } from "@/lib/ipc";
+import { fileIpc, ipc } from "@/lib/ipc";
 import { join, stripLine } from "@/lib/paths";
 import { inTauri, isMac } from "@/lib/platform";
 import { filesIn, folderFrom } from "@/lib/terminal";
@@ -211,7 +211,7 @@ function start(id: string, box: HTMLElement): Session {
   let host = NOBODY;
 
   const follow = (e: MouseEvent, uri: string) => {
-    if (e.ctrlKey || e.metaKey) openUrl(uri).catch((x) => toast.error(errorMessage(x)));
+    if (e.ctrlKey || e.metaKey) void openLink(uri);
   };
   const over = { hover: () => host.onHint("open this link"), leave: () => host.onHint(null) };
   const t = new Terminal({

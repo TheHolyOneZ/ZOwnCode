@@ -367,6 +367,7 @@ mod tests {
                             removed: 1,
                             lines: Vec::new(),
                             created: None,
+                            outside: None,
                         }),
                         duration_ms: None,
                         checks: None,

@@ -3,16 +3,16 @@ import { Limits } from "@/features/cockpit/Limits";
 import { Idle, Run } from "@/features/cockpit/Run";
 import { type PanelId, placeOf } from "@/lib/arrange";
 import { lazyView } from "@/lib/lazyView";
-import { isInside, within } from "@/lib/paths";
 import { useActiveChat, useChats, useModel } from "@/stores/chats";
 import { useFiles } from "@/stores/files";
 import { arrangementOf, useUi } from "@/stores/ui";
-import { requestMention } from "../composer/Mentions";
+import { mentionFiles } from "../files/mention";
 import { LoadingRows } from "./bits";
 import { ChangesPanel } from "./ChangesPanel";
 import { PlanPanel } from "./PlanPanel";
 
 const Workspace = lazyView(() => import("../files/Workspace"), "Workspace");
+const Widget = lazyView(() => import("../widgets/Widget"), "Widget");
 const TerminalTab = lazyView(() => import("../terminal/TerminalTab"), "TerminalTab");
 
 export const PanelBody = memo(function PanelBody({ id }: { id: PanelId }) {
@@ -35,16 +35,12 @@ function bodyOf(id: PanelId) {
       return <LimitsPanel />;
     case "run":
       return <RunPanel />;
+    default:
+      return <Widget id={id} />;
   }
 }
 
-function mention(path: string, _dir: boolean, lines?: string) {
-  useUi.getState().setBigPanel(null);
-  const { places } = useFiles.getState();
-  const home = places.find((p) => p.kind === "project" && isInside(path, p.path));
-  const name = home ? within(path, home.path).replaceAll("\\", "/") : path;
-  requestAnimationFrame(() => requestMention(`${name || path}${lines ?? ""}`));
-}
+const mention = (path: string, _dir: boolean, lines?: string) => mentionFiles([path], lines);
 
 function FilesPanel() {
   const chat = useActiveChat();

@@ -1,10 +1,10 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { openLink } from "@/lib/openLink";
 import { inTauri } from "@/lib/platform";
 import type { SearchEngine, SearchResult, SearchState } from "@/lib/types";
 import { Tag, TextField } from "./parts";
@@ -196,7 +196,7 @@ export function WebSearch() {
             {engine.link && (
               <button
                 type="button"
-                onClick={() => engine.link && openUrl(engine.link.url).catch(() => {})}
+                onClick={() => engine.link && void openLink(engine.link.url)}
                 className="text-iris hover:underline"
               >
                 {engine.link.label}

@@ -23,9 +23,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd, Shortcut } from "@/components/ui/kbd";
-import { PANEL } from "@/features/panels/meta";
+import { useMeta } from "@/features/panels/meta";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
-import { PANELS, PRESETS } from "@/lib/arrange";
+import { PANELS, PRESETS, WIDGETS } from "@/lib/arrange";
 import { exportChat } from "@/lib/exportChat";
 import { ipc } from "@/lib/ipc";
 import { inTauri, modKey } from "@/lib/platform";
@@ -73,6 +73,7 @@ export function CommandPalette() {
 
 function Palette({ close }: { close: () => void }) {
   const ui = useUi.getState();
+  const meta = useMeta();
   const chats = useChats((s) => s.chats);
   const projects = useChats((s) => s.projects);
   const models = useChats((s) => s.models);
@@ -161,7 +162,7 @@ function Palette({ close }: { close: () => void }) {
             <HardDriveDownload /> Models
           </Command.Item>
           <Command.Item className={itemCls} onSelect={run(() => ui.setView("stats"))}>
-            <ChartNoAxesColumn /> Tokens and cost
+            <ChartNoAxesColumn /> Usage: tokens, cost and work time
           </Command.Item>
           <Command.Item className={itemCls} onSelect={run(() => ui.openSettings("appearance"))}>
             <SunMoon /> Appearance settings
@@ -172,8 +173,8 @@ function Palette({ close }: { close: () => void }) {
         </Command.Group>
         {query.trim() && (
           <Command.Group heading="Panels, layouts and themes" className="palette-group">
-            {PANELS.map((id) => {
-              const { label, icon: Icon } = PANEL[id];
+            {[...PANELS, ...WIDGETS, ...Object.values(ui.ownWidgets).map((w) => w.id)].map((id) => {
+              const { label, icon: Icon } = meta(id);
               return (
                 <Command.Item
                   key={id}
@@ -188,6 +189,13 @@ function Palette({ close }: { close: () => void }) {
                 </Command.Item>
               );
             })}
+            <Command.Item
+              value="build your own layout customize widgets design cockpit"
+              className={itemCls}
+              onSelect={run(() => ui.startBuilding("current"))}
+            >
+              <LayoutDashboard /> Build your own layout
+            </Command.Item>
             {[...PRESETS, ...ui.ownLayouts].map((l) => (
               <Command.Item
                 key={l.id}

@@ -9,13 +9,13 @@ use ts_rs::TS;
 
 use super::St;
 use crate::db::providers::ProviderRow;
-use crate::db::stats::UsageSlot;
-use crate::domain::{ModelInfo, PlanUsage, ProviderKind};
+use crate::domain::{ModelInfo, ModelPrice, PlanUsage, ProviderKind};
 use crate::error::{AppError, AppResult};
 use crate::events::{AgentEvent, emit};
 use crate::providers::claude_code::{self, Account, AccountStatus, PROFILE_KEY, usage_key};
 use crate::providers::{self, codex, logins};
 use crate::state::AppState;
+use crate::usage::{self, UsageReport};
 use crate::util::now_ms;
 
 const EMAIL_KEY: &str = "email";
@@ -920,8 +920,17 @@ pub struct ProviderSpend {
 }
 
 #[tauri::command(async)]
-pub fn usage_slots(state: St<'_>, since: i64) -> AppResult<Vec<UsageSlot>> {
-    state.db.usage_slots(since)
+pub fn usage_report(state: St<'_>, since: i64) -> AppResult<UsageReport> {
+    usage::report(&state, since)
+}
+
+#[tauri::command(async)]
+pub fn list_prices(state: St<'_>) -> AppResult<HashMap<String, ModelPrice>> {
+    let known = state.db.list_models()?.into_iter().filter_map(|m| {
+        let price = usage::list_price(m.provider_kind, &m.model_id)?;
+        Some((format!("{}/{}", m.provider_id, m.model_id), price))
+    });
+    Ok(known.collect())
 }
 
 #[tauri::command(async)]

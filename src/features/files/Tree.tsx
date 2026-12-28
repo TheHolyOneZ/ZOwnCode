@@ -20,6 +20,7 @@ import { isInside, join, nameOf, parentOf, within } from "@/lib/paths";
 import { inTauri } from "@/lib/platform";
 import type { FolderEntry } from "@/lib/types";
 import { openAndShow, useFiles } from "@/stores/files";
+import { carryFrom, useCarry, wasCarried } from "./carry";
 import { FileGlyph, FolderGlyph } from "./FileGlyph";
 import type { Touched } from "./useTouched";
 
@@ -105,6 +106,8 @@ function Level(props: TreeProps & { path: string; depth: number }) {
   const active = useFiles((s) => (s.pane === "doc" ? s.active : null));
   const activeRow = useRef<HTMLButtonElement>(null);
   const activeIn = active && parentOf(active) === path;
+  const target = useCarry((s) => (s.over?.kind === "folder" ? s.over.path : null));
+  const carried = useCarry((s) => s.inside?.[0]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: version asks for a fresh look
   useEffect(() => {
@@ -213,10 +216,13 @@ function Level(props: TreeProps & { path: string; depth: number }) {
                 type="button"
                 data-entry={e.path}
                 data-dir={e.dir || undefined}
+                data-drop-folder={e.dir ? e.path : path}
+                onMouseDown={(ev) => carryFrom(ev, e.path)}
                 aria-expanded={e.dir ? open : undefined}
                 aria-current={on || undefined}
                 title={e.name}
                 onClick={() => {
+                  if (wasCarried()) return;
                   const files = useFiles.getState();
                   if (e.dir) files.toggle(e.path);
                   else void openAndShow(e.path);
@@ -226,6 +232,10 @@ function Level(props: TreeProps & { path: string; depth: number }) {
                   "w-full rounded-[5px] pr-2 text-left outline-none transition-colors focus-visible:shadow-[inset_0_0_0_1px_var(--iris)] data-[state=open]:bg-glass-2",
                   on ? "bg-glass-2 text-fg" : "text-fg-2 hover:bg-glass",
                   e.ignored && !on && "opacity-55",
+                  carried === e.path && "opacity-45",
+                  e.dir &&
+                    target === e.path &&
+                    "bg-[color-mix(in_oklab,var(--iris)_16%,transparent)] text-fg shadow-[inset_0_0_0_1px_var(--iris)]",
                 )}
                 style={pad}
               >

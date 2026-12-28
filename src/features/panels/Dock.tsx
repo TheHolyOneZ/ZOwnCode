@@ -1,12 +1,18 @@
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowLeft,
   ArrowLeftToLine,
+  ArrowRight,
   ArrowRightToLine,
+  ArrowUp,
   EyeOff,
   Maximize2,
   Minimize2,
+  Pencil,
   Plus,
   SquareSplitVertical,
+  X,
 } from "lucide-react";
 import { Fragment, useRef } from "react";
 import { type Actions, ContextActions } from "@/components/ui/actions";
@@ -17,23 +23,29 @@ import { Tip } from "@/components/ui/tooltip";
 import {
   type Arrangement,
   type Group,
+  isOwn,
   isWide,
+  isWidget,
   MIN_BOTTOM,
   MIN_SIDE,
   moved,
   PANELS,
   type PanelId,
+  type PanelKind,
   placeOf,
   removed,
   type Side,
   shared,
   shown,
+  swapped,
+  WIDGETS,
 } from "@/lib/arrange";
 import { cn } from "@/lib/cn";
 import { modKey } from "@/lib/platform";
 import { arrangementOf, useArrangement, useUi, usualSize, wantsMore } from "@/stores/ui";
+import { editWidget } from "../widgets/editing";
 import { startDrag, useDragging } from "./dragging";
-import { PANEL } from "./meta";
+import { useMeta } from "./meta";
 import { PanelBody } from "./PanelBody";
 
 export function Dock({ side, size, max }: { side: Side; size: number; max: number }) {
@@ -92,13 +104,11 @@ export function Dock({ side, size, max }: { side: Side; size: number; max: numbe
 
 export function BigPanel({ id }: { id: PanelId }) {
   const a = useArrangement();
+  const meta = useMeta();
   const at = placeOf(a, id);
   const group = at ? a[at.side].groups[at.group] : { tabs: [id], active: id, share: 1 };
   return (
-    <section
-      aria-label={PANEL[id].label}
-      className="relative z-10 flex min-w-0 flex-1 bg-(--panel)"
-    >
+    <section aria-label={meta(id).label} className="relative z-10 flex min-w-0 flex-1 bg-(--panel)">
       <GroupView side={at?.side ?? "right"} index={at?.group ?? 0} group={group} big={id} />
     </section>
   );
@@ -116,6 +126,8 @@ function GroupView({
   big?: PanelId;
 }) {
   const active = big ?? group.active;
+  const meta = useMeta();
+  const building = useUi((s) => !!s.building);
   const pick = (id: PanelId) => {
     if (big) useUi.setState({ bigPanel: id });
     useUi.getState().arrange((a) => shown(a, id));
@@ -124,13 +136,14 @@ function GroupView({
     <div
       data-dock-group={index}
       data-dock-side={side}
-      className="flex min-h-0 min-w-0 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-col"
       style={{ flex: `${group.share} 1 0` }}
     >
       <Head side={side} index={index} group={group} active={active} big={!!big} onPick={pick} />
       <div
         role="tabpanel"
-        aria-label={PANEL[active].label}
+        aria-label={meta(active).label}
+        inert={building}
         className={cn(
           "min-h-0 flex-1",
           (active === "changes" || active === "plan") && "overflow-y-auto p-2",
@@ -138,6 +151,12 @@ function GroupView({
       >
         <PanelBody key={active} id={active} />
       </div>
+      {building && (
+        <div
+          onPointerDown={(e) => startDrag(e, active)}
+          className="absolute inset-0 top-10 z-10 cursor-grab bg-[color-mix(in_oklab,var(--page)_38%,transparent)] shadow-[inset_0_0_0_1px_var(--line-3)]"
+        />
+      )}
     </div>
   );
 }
@@ -164,6 +183,7 @@ function menuFor(a: Arrangement, id: PanelId): Actions {
         onSelect: () => arrange((x) => moved(x, id, { side: at.side, after: at.group })),
       },
     "-",
+    isOwn(id) && { label: "Edit this widget", icon: Pencil, onSelect: () => editWidget(id) },
     { label: "Make it big", icon: Maximize2, onSelect: () => setBigPanel(id) },
     { label: "Close", icon: EyeOff, onSelect: () => arrange((x) => removed(x, id)) },
   ];
@@ -190,7 +210,19 @@ function Head({
   const list = useRef<HTMLDivElement>(null);
   const dragged = useDragging((s) => s.id);
   const { tabs } = group;
-  const others = PANELS.filter((p) => !tabs.includes(p));
+  const meta = useMeta();
+  const building = useUi((s) => !!s.building);
+  const own = useUi((s) => s.ownWidgets);
+  const all: PanelId[] = [...PANELS, ...WIDGETS, ...Object.values(own).map((w) => w.id)];
+  const others = all.filter((p) => !tabs.includes(p));
+  const count = useArrangement()[side].groups.length;
+  const slim = !big && !building && tabs.length === 1 && isWidget(tabs[0]);
+  const flat = side === "bottom";
+  const titleOf = (id: PanelId) => {
+    const at = PANELS.indexOf(id as PanelKind);
+    const keys = at < 0 ? "" : ` (${modKey}+${at + 1})`;
+    return `${meta(id).label}${keys}. Drag it to another place.`;
+  };
   const walk = (e: React.KeyboardEvent) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!step) return;
@@ -202,7 +234,12 @@ function Head({
   const quiet =
     "opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100 focus-visible:opacity-100";
   return (
-    <div className="group/head flex h-10 shrink-0 items-stretch border-b border-line pr-1.5">
+    <div
+      className={cn(
+        "group/head flex shrink-0 items-stretch pr-1.5",
+        slim ? "h-8" : "h-10 border-b border-line",
+      )}
+    >
       <Strip
         ref={list}
         active={active}
@@ -220,18 +257,20 @@ function Head({
                 role="tab"
                 aria-selected={on}
                 tabIndex={on ? 0 : -1}
-                title={`${PANEL[id].label} (${modKey}+${PANELS.indexOf(id) + 1}). Drag it to another place.`}
+                title={titleOf(id)}
                 onPointerDown={(e) => !big && startDrag(e, id)}
                 onClick={() => onPick(id)}
                 className={cn(
                   "relative shrink-0 text-ui transition-colors",
-                  on
-                    ? "text-fg after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-iris"
-                    : "text-fg-3 hover:text-fg",
+                  slim
+                    ? "text-fg-3 hover:text-fg"
+                    : on
+                      ? "text-fg after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-iris"
+                      : "text-fg-3 hover:text-fg",
                   dragged === id && "opacity-40",
                 )}
               >
-                {PANEL[id].label}
+                {meta(id).label}
               </button>
             </ContextActions>
           );
@@ -245,16 +284,16 @@ function Head({
                 <button
                   type="button"
                   aria-label="Put another panel here"
-                  className={cn(headButton, quiet)}
+                  className={cn(headButton, !building && quiet)}
                 >
                   <Plus className="size-3.5" strokeWidth={1.9} />
                 </button>
               </MenuTrigger>
             </Tip>
-            <MenuContent align="end" className="w-[250px]">
+            <MenuContent align="end" className="max-h-[60vh] w-[280px] overflow-y-auto">
               <MenuLabel>Put here</MenuLabel>
               {others.map((id) => {
-                const { label, hint, icon: Icon } = PANEL[id];
+                const { label, hint, icon: Icon } = meta(id);
                 return (
                   <MenuItem
                     key={id}
@@ -271,22 +310,65 @@ function Head({
             </MenuContent>
           </Menu>
         )}
-        <Tip label={big ? "Back to its place" : "Make it big"} keys={big ? ["Esc"] : undefined}>
-          <button
-            type="button"
-            aria-label={big ? "Back to its place" : "Make it big"}
-            aria-pressed={big}
-            onClick={() => useUi.getState().setBigPanel(big ? null : active)}
-            className={cn(headButton, !big && quiet)}
-          >
-            {big ? (
-              <Minimize2 className="size-3.5" strokeWidth={1.9} />
-            ) : (
-              <Maximize2 className="size-3.5" strokeWidth={1.9} />
+        {building && (
+          <>
+            {index > 0 && (
+              <HeadButton
+                label={flat ? "Move to the left" : "Move up"}
+                icon={flat ? ArrowLeft : ArrowUp}
+                onClick={() => useUi.getState().arrange((a) => swapped(a, side, index, -1))}
+              />
             )}
-          </button>
-        </Tip>
+            {index < count - 1 && (
+              <HeadButton
+                label={flat ? "Move to the right" : "Move down"}
+                icon={flat ? ArrowRight : ArrowDown}
+                onClick={() => useUi.getState().arrange((a) => swapped(a, side, index, 1))}
+              />
+            )}
+            <HeadButton
+              label={`Take ${meta(active).label} out`}
+              icon={X}
+              onClick={() => useUi.getState().arrange((a) => removed(a, active))}
+            />
+          </>
+        )}
+        {!building && (
+          <Tip label={big ? "Back to its place" : "Make it big"} keys={big ? ["Esc"] : undefined}>
+            <button
+              type="button"
+              aria-label={big ? "Back to its place" : "Make it big"}
+              aria-pressed={big}
+              onClick={() => useUi.getState().setBigPanel(big ? null : active)}
+              className={cn(headButton, !big && quiet)}
+            >
+              {big ? (
+                <Minimize2 className="size-3.5" strokeWidth={1.9} />
+              ) : (
+                <Maximize2 className="size-3.5" strokeWidth={1.9} />
+              )}
+            </button>
+          </Tip>
+        )}
       </div>
     </div>
+  );
+}
+
+function HeadButton({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string;
+  icon: typeof X;
+  onClick: () => void;
+}) {
+  return (
+    <Tip label={label}>
+      <button type="button" aria-label={label} onClick={onClick} className={headButton}>
+        <Icon className="size-3.5" strokeWidth={1.9} />
+      </button>
+    </Tip>
   );
 }

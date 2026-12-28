@@ -23,8 +23,38 @@ pub struct Profile {
     pub reasoning: Option<Vec<String>>,
     #[serde(rename = "p", default)]
     price: Vec<Option<f64>>,
+    #[serde(rename = "x", default)]
+    tiers: Vec<Vec<Option<f64>>>,
+    #[serde(skip)]
+    rates: std::sync::OnceLock<Option<Rates>>,
     #[serde(rename = "w")]
     open: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rates {
+    pub usual: ModelPrice,
+    pub beyond: Vec<(u64, ModelPrice)>,
+}
+
+impl Rates {
+    pub fn at(&self, prompt: u64) -> &ModelPrice {
+        self.beyond
+            .iter()
+            .rev()
+            .find(|(from, _)| prompt > *from)
+            .map_or(&self.usual, |(_, p)| p)
+    }
+}
+
+fn price_from(list: &[Option<f64>]) -> Option<ModelPrice> {
+    let at = |i: usize| list.get(i).copied().flatten();
+    Some(ModelPrice {
+        input: at(0)?,
+        output: at(1)?,
+        cache_read: at(2),
+        cache_write: at(3),
+    })
 }
 
 #[derive(Deserialize)]
@@ -59,13 +89,23 @@ static OPEN: LazyLock<HashMap<&'static str, &'static Profile>> = LazyLock::new(|
 
 impl Profile {
     fn price(&self) -> Option<ModelPrice> {
-        let at = |i: usize| self.price.get(i).copied().flatten();
-        Some(ModelPrice {
-            input: at(0)?,
-            output: at(1)?,
-            cache_read: at(2),
-            cache_write: at(3),
-        })
+        price_from(&self.price)
+    }
+
+    pub fn rates(&self) -> Option<&Rates> {
+        self.rates
+            .get_or_init(|| {
+                let beyond = self
+                    .tiers
+                    .iter()
+                    .filter_map(|t| Some(((*t.first()?)? as u64, price_from(t.get(1..)?)?)))
+                    .collect();
+                Some(Rates {
+                    usual: self.price()?,
+                    beyond,
+                })
+            })
+            .as_ref()
     }
 }
 

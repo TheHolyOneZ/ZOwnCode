@@ -61,6 +61,11 @@ export function useGlobalShortcuts() {
           if (ui.view !== "chat") ui.setView("chat");
           focusComposer();
           break;
+        case "m":
+          if (!e.shiftKey) return;
+          e.preventDefault();
+          window.dispatchEvent(new Event("zown:voice"));
+          break;
         case "f":
           if (ui.view !== "chat" || ui.settingsOpen || !useChats.getState().activeChatId) return;
           e.preventDefault();

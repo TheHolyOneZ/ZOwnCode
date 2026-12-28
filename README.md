@@ -66,6 +66,8 @@ changes since then.
 Every file can be opened next to the chat, in a small editor with tabs, search and replace and a preview for
 Markdown and images. It isn't tied to the project: folders the agent used elsewhere are suggested, and you
 can type any path. If the agent changes a file you're editing, you're asked before anything is overwritten.
+Drag files to move them, drop files from your computer into a folder, or drag them out into other apps.
+Music and videos play there too.
 
 HTML files have a live view, next to the code or on its own. It works like a small web server on your
 computer: CSS, JavaScript, images and links load as they would online, the page follows while you type, and
@@ -150,6 +152,16 @@ This is off until you turn it on. Switching to a second account of the same serv
 and is off too. Leave it off for ChatGPT: OpenAI forbids getting around its limits, and an account could
 be blocked. Anthropic's limits are meant for one person's normal use.
 
+### See what you really use
+
+**Usage** in the sidebar reads the logs that Claude Code, Codex and Gemini CLI keep on your computer, so it
+also counts what you did in the terminal. It shows your tokens by day, model and account, how long your agents
+worked, and what all of it would have cost with an API key.
+
+<p align="center">
+<img src="docs/screenshots/usage.jpg" width="100%" alt="The Usage page. The last 30 days would have cost 61 dollars at API prices, with 4.1 million tokens and 30 hours of work. Below are a calendar of active days and the cost by day as bars.">
+</p>
+
 ### Looks the way you like
 
 Twelve layouts, from only the chat to file tree, editor, terminal and gauges at once. Switch in the title
@@ -159,6 +171,15 @@ page.
 None of them is fixed. Drag the tab of any panel to the left, the right or below the chat, split a side in
 two, put your chats on the right, and save the result under your own name. Every line between two parts can
 be dragged, and a double-click puts it back.
+
+Or start from nothing with **Build your own** in the layout menu, and add widgets: your MCP servers with
+their state and version, your usage, what each chat uses, how long your agents worked, your accounts, your
+chats, a clock. You can also make your own from a note, a command that runs again and again, or a page on
+localhost.
+
+<p align="center">
+<img src="docs/screenshots/build.jpg" width="100%" alt="Building a layout called Mission control. In the middle, panels and widgets to click or drag. On the left are the Tools and Work time widgets, on the right Chat usage and Usage.">
+</p>
 
 <p align="center">
 <img src="docs/screenshots/flight.jpg" width="100%" alt="The Flight deck layout: the limit dial and the file tree on the left, the chat in the middle, an open TypeScript file and a terminal with passed tests on the right.">
@@ -230,7 +251,10 @@ fonts and sizes, and sharper or rounder corners. You can switch the movement off
 
 - **Skills and kits.** Teach the agent a task. Import skills from GitHub, a folder or a zip file, or add
   a ready-made kit, for example for React and TypeScript or for office files.
-- **MCP servers**, on your computer or remote ones with a sign-in in the browser.
+- **MCP servers**, on your computer or remote ones with a sign-in in the browser. Added once, they work
+  with every model, also in Native mode and in chats that are already working.
+- **Voice input.** Talk instead of typing. It runs on your computer, so nothing you say leaves it, and
+  understands English, German and 23 more European languages.
 - **Web search** through your model's provider, Brave, Tavily, Exa, Ollama or your own SearXNG.
 - **Other coding agents** through the [Agent Client Protocol](https://agentclientprotocol.com), among
   them Gemini CLI, GitHub Copilot, OpenCode and goose. Add them under **Settings > Agents**.
@@ -283,7 +307,7 @@ To update, download the new version and install it over the old one. Your chats 
 use [ZLauncher](https://zsync.eu/zlauncher/), it does that for you.
 
 > [!NOTE]
-> ZOwnCode is at version 0.1.2. It's developed and used on Linux. The Windows version has barely been
+> ZOwnCode is at version 0.1.3. It's developed and used on Linux. The Windows version has barely been
 > tested, and the macOS version is a beta that has barely been tested either. If something breaks,
 > please [open an issue](https://github.com/TheHolyOneZ/ZOwnCode/issues).
 
@@ -328,6 +352,7 @@ On macOS, use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd>. The full list is under
 | <kbd>Ctrl</kbd> <kbd>B</kbd> / <kbd>Ctrl</kbd> <kbd>J</kbd> | Show or hide the chat list / the panels |
 | <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>7</kbd> | Changes, Terminal, Files, Editor, Plan, Limits, Run |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> | Next layout |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>M</kbd> | Talk instead of typing |
 | <kbd>Ctrl</kbd> <kbd>,</kbd> | Settings |
 | <kbd>Shift</kbd> <kbd>Tab</kbd> | Next chat mode |
 | <kbd>Enter</kbd> / <kbd>Shift</kbd> <kbd>Enter</kbd> | Send, also while it works / new line |
@@ -350,7 +375,8 @@ On macOS, use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd>. The full list is under
 | macOS | `~/Library/Application Support/com.zowncode.app` |
 
 ZOwnCode also talks to Hugging Face and GitHub when you look for or install models, engines and skills,
-to the public agent list under Settings > Agents, and to the search service and MCP servers you set up.
+to the public agent list under Settings > Agents, and to the search service and MCP servers you set up. The
+Tools widget asks npm and PyPI for the newest version of the servers you run from there.
 
 ## Good to know
 
@@ -368,7 +394,7 @@ Built with Tauri 2, Rust, React and TypeScript. You need [Rust](https://rustup.r
 
 ```sh
 sudo apt install build-essential libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-  librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev
+  librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev libasound2-dev
 ```
 
 Then:

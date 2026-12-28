@@ -16,6 +16,7 @@
     "core:window:allow-is-focused",
     "core:window:allow-set-focus",
     "opener:allow-open-url",
+    "opener:allow-default-urls",
     "dialog:allow-open",
     "dialog:allow-save",
     "core:webview:allow-set-webview-zoom",

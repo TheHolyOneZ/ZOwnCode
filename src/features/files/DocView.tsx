@@ -41,6 +41,7 @@ import { describe } from "./codemirror";
 import { type Caret, Editor, selectedLines } from "./Editor";
 import { FileGlyph } from "./FileGlyph";
 import { useHome } from "./PlacePicker";
+import { Player } from "./Player";
 import { Preview } from "./Preview";
 
 const size = (n: number) =>
@@ -444,6 +445,8 @@ function Look({ doc, looks }: { doc: Doc; looks: "text" | "picture" | null }) {
         </div>
       </div>
     );
+  if (file.kind === "sound" || file.kind === "video")
+    return <Player key={`${path} ${file.stamp}`} path={path} video={file.kind === "video"} />;
   const src =
     looks === "picture" ? `data:image/svg+xml;utf8,${encodeURIComponent(text)}` : file.image;
   if (src)
@@ -458,7 +461,7 @@ function Look({ doc, looks }: { doc: Doc; looks: "text" | "picture" | null }) {
       <p className="max-w-[36ch] text-ui text-fg-3">
         {file.kind === "too_large"
           ? `This file is ${size(file.size)}, too large to open here.`
-          : "This isn't a text file or an image, so it can't be shown here."}
+          : "This kind of file can't be shown here."}
       </p>
       <Button
         size="sm"

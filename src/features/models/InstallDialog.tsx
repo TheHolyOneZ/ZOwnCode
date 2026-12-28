@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowUpRight, ChevronDown, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -16,6 +15,7 @@ import { cn } from "@/lib/cn";
 import { formatContext } from "@/lib/format";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { abilities, fileSize, fitLine, memorySize } from "@/lib/localModels";
+import { openLink } from "@/lib/openLink";
 import type { Hardware, StoreDetail, StoreModel, Variant } from "@/lib/types";
 import { chatWithLocal, useLocal } from "@/stores/local";
 import { DiskChoice, usePlace } from "./DiskChoice";
@@ -204,7 +204,7 @@ function Body({ model, hw, onClose }: { model: StoreModel; hw: Hardware; onClose
       <div className="flex items-center gap-3 px-5 pt-3 pb-5">
         <button
           type="button"
-          onClick={() => void openUrl(`https://huggingface.co/${model.id}`).catch(() => {})}
+          onClick={() => void openLink(`https://huggingface.co/${model.id}`)}
           className="flex min-w-0 items-center gap-1 truncate text-2xs text-fg-3 hover:text-fg"
         >
           By {detail?.base?.split("/")[0] ?? model.maker}

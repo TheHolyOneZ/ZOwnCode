@@ -1,7 +1,7 @@
 import { ArrowDown } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Tip } from "@/components/ui/tooltip";
-import { follows } from "@/lib/follow";
+import { follows, gapBelow } from "@/lib/follow";
 import { lazyView } from "@/lib/lazyView";
 import type { RunStatus } from "@/lib/types";
 import { useActiveChat, useChats } from "@/stores/chats";
@@ -14,6 +14,19 @@ import { FindBar, wantsAll } from "./FindBar";
 import { RequestBar, toEnd } from "./RequestBar";
 import { RewindDialog } from "./RewindDialog";
 import { WorkflowBar } from "./WorkflowBar";
+
+const RESTED = 4;
+const HAND_MS = 500;
+const MOVES = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
+
+function scrollsInside(target: EventTarget | null, outer: HTMLElement) {
+  let el = target instanceof HTMLElement ? target : null;
+  while (el && el !== outer) {
+    if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
 
 const MessageList = lazyView(() => import("./MessageList"), "MessageList");
 
@@ -43,21 +56,52 @@ export function ChatView() {
     if (!el || !inner) return;
     let last = { top: el.scrollTop, height: el.scrollHeight };
     const measure = () => setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
+    let hand = 0;
+    let holding = false;
+    let paused = false;
+    const touched = () => {
+      hand = performance.now();
+      paused = false;
+    };
     const onScroll = () => {
       const now = { top: el.scrollTop, height: el.scrollHeight };
-      pinned.current = follows(pinned.current, last, now, el.clientHeight);
-      last = now;
+      const byHand = holding || performance.now() - hand < HAND_MS;
+      pinned.current = follows(pinned.current, last, now, el.clientHeight, byHand);
+      if (pinned.current && !byHand && gapBelow(now, el.clientHeight) > 0)
+        el.scrollTop = el.scrollHeight;
+      last = { top: el.scrollTop, height: el.scrollHeight };
       measure();
     };
+    const onHold = () => {
+      holding = true;
+    };
+    const onLetGo = () => {
+      if (holding) touched();
+      holding = false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (MOVES.has(e.key)) touched();
+    };
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) pinned.current = false;
+      touched();
+      if (e.deltaY < 0 && !e.ctrlKey && el.scrollTop > 0 && !scrollsInside(e.target, el))
+        pinned.current = false;
     };
     const onOpen = (e: MouseEvent) => {
-      if ((e.target as HTMLElement).closest("[aria-expanded]:not([aria-haspopup])"))
+      const button = (e.target as HTMLElement).closest("[aria-expanded]:not([aria-haspopup])");
+      if (!button) return;
+      if (button.getAttribute("aria-expanded") === "false") {
+        paused ||= pinned.current;
         pinned.current = false;
+      } else if (paused) {
+        paused = false;
+        pinned.current = true;
+      }
     };
     const ro = new ResizeObserver(() => {
       if (pinned.current) el.scrollTop = el.scrollHeight;
+      else if (gapBelow({ top: el.scrollTop, height: el.scrollHeight }, el.clientHeight) < RESTED)
+        pinned.current = true;
       last = {
         top: Math.min(el.scrollTop, el.scrollHeight - el.clientHeight),
         height: el.scrollHeight,
@@ -75,6 +119,11 @@ export function ChatView() {
     window.addEventListener("zown:jump", onJump);
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("pointerdown", onHold);
+    el.addEventListener("touchmove", touched, { passive: true });
+    el.addEventListener("keydown", onKey);
+    window.addEventListener("pointerup", onLetGo);
+    window.addEventListener("pointercancel", onLetGo);
     inner.addEventListener("click", onOpen, { capture: true });
     ro.observe(inner);
     ro.observe(el);
@@ -83,6 +132,11 @@ export function ChatView() {
       window.removeEventListener("zown:jump", onJump);
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("pointerdown", onHold);
+      el.removeEventListener("touchmove", touched);
+      el.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerup", onLetGo);
+      window.removeEventListener("pointercancel", onLetGo);
       inner.removeEventListener("click", onOpen, { capture: true });
       ro.disconnect();
     };

@@ -6,6 +6,7 @@ export interface Edit {
   added: number;
   removed: number;
   lines: DiffLine[];
+  outside?: boolean;
 }
 
 const NOTE: Record<FileDiff["change"], Edit["note"]> = {
@@ -17,9 +18,9 @@ const NOTE: Record<FileDiff["change"], Edit["note"]> = {
 export function editsOf(call: ToolCall): Edit[] {
   const m = call.meta;
   if (m?.kind === "diff") {
-    const { path, added, removed, lines, created } = m;
+    const { path, added, removed, lines, created, outside } = m;
     if (lines.length === 0) return [];
-    return [{ path, added, removed, lines, note: created ? "new" : undefined }];
+    return [{ path, added, removed, lines, outside, note: created ? "new" : undefined }];
   }
   const files = m?.kind === "patch" ? m.files : m?.kind === "command" ? m.files : undefined;
   return (files ?? []).map(({ change, ...f }) => ({ ...f, note: NOTE[change] }));

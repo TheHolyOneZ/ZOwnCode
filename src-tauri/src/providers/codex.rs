@@ -10,8 +10,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
 use super::claude_code::{
-    ADDR_ENV, Account, AccountStatus, BRIDGE_FLAG, Bridge, HUB, SERVER, TOKEN_ENV, capture,
-    command, hub, kill_tree, locate_bin, render_history, said_between, workdir, write_private,
+    Account, AccountStatus, BRIDGE_FLAG, Bridge, HUB, Hub, SERVER, bridge_env, capture, command,
+    hub, kill_tree, locate_bin, render_history, said_between, workdir, write_private,
 };
 use super::{
     ChatRequest, EventTx, ProviderConfig, StopReason, StreamEvent, WireMessage, WirePart, WireRole,
@@ -622,32 +622,9 @@ impl Turn {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(token.clone(), bridge.clone());
-            let exe = std::env::current_exe()?;
-            let mut env = vec![
-                format!("{ADDR_ENV}={}", toml_str(&hub.addr)),
-                format!("{TOKEN_ENV}={}", toml_str(&token)),
-            ];
-            for k in ["LD_LIBRARY_PATH", "APPDIR", "APPIMAGE"] {
-                if let Ok(v) = std::env::var(k) {
-                    env.push(format!("{k}={}", toml_str(&v)));
-                }
+            for (key, value) in server_settings(SERVER, &hub, &token)? {
+                set(&key, value);
             }
-            let server = format!("mcp_servers.{SERVER}");
-            set(
-                &format!("{server}.command"),
-                toml_str(&exe.to_string_lossy()),
-            );
-            set(
-                &format!("{server}.args"),
-                format!("[{}]", toml_str(BRIDGE_FLAG)),
-            );
-            set(&format!("{server}.env"), format!("{{{}}}", env.join(",")));
-            set(
-                &format!("{server}.default_tools_approval_mode"),
-                toml_str("approve"),
-            );
-            set(&format!("{server}.tool_timeout_sec"), "86400".into());
-            set(&format!("{server}.startup_timeout_sec"), "30".into());
             Some(bridge)
         };
 
@@ -790,6 +767,45 @@ impl Turn {
             None => AppError::provider("Codex stopped unexpectedly."),
         }
     }
+}
+
+pub(crate) fn server_settings(
+    name: &str,
+    hub: &Hub,
+    token: &str,
+) -> AppResult<Vec<(String, String)>> {
+    let exe = std::env::current_exe()?;
+    let env: Vec<String> = bridge_env(hub, token)
+        .into_iter()
+        .map(|(k, v)| format!("{k}={}", toml_str(&v)))
+        .collect();
+    Ok([
+        ("command", toml_str(&exe.to_string_lossy())),
+        ("args", format!("[{}]", toml_str(BRIDGE_FLAG))),
+        ("env", format!("{{{}}}", env.join(","))),
+        ("default_tools_approval_mode", toml_str("approve")),
+        ("tool_timeout_sec", "86400".into()),
+        ("startup_timeout_sec", "30".into()),
+    ]
+    .into_iter()
+    .map(|(key, value)| (format!("mcp_servers.{name}.{key}"), value))
+    .collect())
+}
+
+pub(crate) fn own_servers(account: &Account) -> Vec<String> {
+    let folder = account
+        .profile
+        .clone()
+        .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
+        .or_else(|| Some(super::claude_code::home()?.join(".codex")));
+    folder
+        .and_then(|d| std::fs::read_to_string(d.join("config.toml")).ok())
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| {
+            let servers = t.get("mcp_servers")?.as_table()?;
+            Some(servers.keys().cloned().collect())
+        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn failed(text: &str) -> AppError {

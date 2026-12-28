@@ -1,10 +1,10 @@
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { FileText, ImageIcon, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Tip } from "@/components/ui/tooltip";
+import { DROPPED, useCarry } from "@/features/files/carry";
 import { cn } from "@/lib/cn";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { inTauri } from "@/lib/platform";
@@ -42,7 +42,7 @@ function fromBlob(file: File): Promise<Attached | null> {
 
 export function useAttachments({ onFolder }: { onFolder: (path: string) => void }) {
   const [items, setItems] = useState<Attached[]>([]);
-  const [dragging, setDragging] = useState(false);
+  const dragging = useCarry((s) => s.over?.kind === "chat");
   const folderRef = useRef(onFolder);
   folderRef.current = onFolder;
 
@@ -76,32 +76,15 @@ export function useAttachments({ onFolder }: { onFolder: (path: string) => void 
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: take only uses a setter and a ref; subscribe once
   useEffect(() => {
-    if (!inTauri) return;
-    let unlisten: (() => void) | undefined;
-    let gone = false;
-    void getCurrentWebview()
-      .onDragDropEvent(async (e) => {
-        const p = e.payload;
-        if (p.type === "enter" || p.type === "over") setDragging(true);
-        else if (p.type === "leave") setDragging(false);
-        else if (p.type === "drop") {
-          setDragging(false);
-          if (!p.paths.length) return;
-          try {
-            take(await ipc.readDropped(p.paths));
-          } catch (err) {
-            toast.error(errorMessage(err));
-          }
-        }
-      })
-      .then((u) => {
-        if (gone) u();
-        else unlisten = u;
-      });
-    return () => {
-      gone = true;
-      unlisten?.();
+    const onDropped = async (e: Event) => {
+      try {
+        take(await ipc.readDropped((e as CustomEvent<string[]>).detail));
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
     };
+    window.addEventListener(DROPPED, onDropped);
+    return () => window.removeEventListener(DROPPED, onDropped);
   }, []);
 
   return {
@@ -188,6 +171,7 @@ export function AttachmentStrip({
 }
 
 export function DropHint({ show }: { show: boolean }) {
+  const inside = useCarry((s) => !!s.inside);
   return (
     <AnimatePresence>
       {show && (
@@ -198,7 +182,9 @@ export function DropHint({ show }: { show: boolean }) {
           transition={{ duration: 0.15 }}
           className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-panel border border-dashed border-iris bg-[color-mix(in_oklab,var(--surface-2)_88%,var(--iris))] text-ui font-medium text-fg"
         >
-          Drop to attach. Folders become projects.
+          {inside
+            ? "Drop to mention it in your message"
+            : "Drop to attach. Folders become projects."}
         </m.div>
       )}
     </AnimatePresence>

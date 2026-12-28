@@ -1,11 +1,12 @@
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex as Lock, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex as Lock, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use rmcp::model::{
-    CallToolRequestParams, ClientCapabilities, ClientConfig, ContentBlock, Implementation,
-    ProtocolVersion, ResourceContents,
+    CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock,
+    Implementation, ProtocolVersion, ResourceContents,
 };
 use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, NotificationContext, RunningService, ServiceError,
@@ -22,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
@@ -31,14 +32,28 @@ use crate::providers::claude_code as cc;
 use crate::secrets::Secrets;
 
 pub mod access;
+pub mod share;
+pub mod track;
 
 pub const SETTING: &str = "mcp.servers";
+pub const ALL: &str = "";
 const START_LIMIT: Duration = Duration::from_secs(40);
 const LIST_LIMIT: Duration = Duration::from_secs(30);
 const CALL_LIMIT: Duration = Duration::from_secs(600);
-const LIST_AGAIN: Duration = Duration::from_secs(600);
+const LIST_AGAIN: Duration = Duration::from_secs(30);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 const PAGES: usize = 20;
+const LOOKED_AT: usize = 200;
+
+static CHANGES: LazyLock<broadcast::Sender<String>> = LazyLock::new(|| broadcast::channel(64).0);
+
+pub fn changes() -> broadcast::Receiver<String> {
+    CHANGES.subscribe()
+}
+
+pub fn changed(id: &str) {
+    let _ = CHANGES.send(id.to_string());
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq)]
 #[ts(export)]
@@ -137,6 +152,7 @@ pub fn free_name(wanted: String, taken: impl Fn(&str) -> bool) -> String {
 
 struct Listener {
     info: ClientConfig,
+    id: String,
     changed: Arc<AtomicBool>,
 }
 
@@ -150,12 +166,14 @@ impl ClientHandler for Listener {
         _: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + Send + '_ {
         self.changed.store(true, Ordering::SeqCst);
+        changed(&self.id);
         std::future::ready(())
     }
 }
 
-fn listener(changed: &Arc<AtomicBool>) -> Listener {
+fn listener(server: &McpServer, changed: &Arc<AtomicBool>) -> Listener {
     Listener {
+        id: server.id.clone(),
         info: ClientConfig::new(
             ClientCapabilities::default(),
             Implementation::new("ZOwnCode", env!("CARGO_PKG_VERSION")),
@@ -167,13 +185,21 @@ fn listener(changed: &Arc<AtomicBool>) -> Listener {
 type Service = RunningService<RoleClient, Listener>;
 
 pub struct Client {
+    id: String,
     name: String,
     service: Service,
     child: Lock<Option<Child>>,
     said: Said,
     changed: Arc<AtomicBool>,
-    tools: Lock<(Arc<Vec<McpTool>>, Instant)>,
-    remote: bool,
+    tools: Lock<Listed>,
+    made_of: Vec<(PathBuf, SystemTime)>,
+    since: SystemTime,
+}
+
+struct Listed {
+    tools: Arc<Vec<McpTool>>,
+    raw: Arc<Vec<Value>>,
+    at: Instant,
 }
 
 type Said = Arc<Lock<VecDeque<String>>>;
@@ -220,7 +246,7 @@ impl Client {
                 preferred_versions: vec![ProtocolVersion::LATEST],
             }
         };
-        let start = serve_client_with_lifecycle(listener(&changed), (stdout, stdin), mode);
+        let start = serve_client_with_lifecycle(listener(server, &changed), (stdout, stdin), mode);
         let service = match tokio::time::timeout(START_LIMIT, start).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
@@ -278,7 +304,7 @@ impl Client {
         let start = async {
             if own_key {
                 let transport = StreamableHttpClientTransport::with_client(http, config);
-                Ok(serve_client_with_lifecycle(listener(&changed), transport, mode).await)
+                Ok(serve_client_with_lifecycle(listener(server, &changed), transport, mode).await)
             } else {
                 let manager = access::manager(server, &url, secrets).await?;
                 let transport = StreamableHttpClientTransport::with_client(
@@ -286,7 +312,7 @@ impl Client {
                     config,
                 );
                 Ok::<_, AppError>(
-                    serve_client_with_lifecycle(listener(&changed), transport, mode).await,
+                    serve_client_with_lifecycle(listener(server, &changed), transport, mode).await,
                 )
             }
         };
@@ -317,13 +343,19 @@ impl Client {
         changed: Arc<AtomicBool>,
     ) -> AppResult<Client> {
         let client = Client {
+            id: server.id.clone(),
             name: server.name.clone(),
             service,
             child: Lock::new(child),
             said,
             changed,
-            tools: Lock::new((Arc::default(), Instant::now())),
-            remote: server.url.is_some(),
+            tools: Lock::new(Listed {
+                tools: Arc::default(),
+                raw: Arc::default(),
+                at: Instant::now(),
+            }),
+            made_of: sources(server),
+            since: SystemTime::now(),
         };
         client.list().await?;
         Ok(client)
@@ -333,24 +365,40 @@ impl Client {
         self.tools
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .0
+            .tools
             .clone()
     }
 
+    pub fn raw_tools(&self) -> Arc<Vec<Value>> {
+        self.tools
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .raw
+            .clone()
+    }
+
+    pub fn instructions(&self) -> Option<String> {
+        self.service.peer_info()?.instructions.clone()
+    }
+
     fn gone(&self) -> bool {
-        self.service.is_closed() || self.service.peer().is_transport_closed()
+        self.service.is_closed()
+            || self.service.peer().is_transport_closed()
+            || self
+                .made_of
+                .iter()
+                .any(|(p, at)| modified(p).is_some_and(|now| now != *at))
     }
 
     fn list_is_old(&self) -> bool {
         self.changed.load(Ordering::SeqCst)
-            || (self.remote
-                && self
-                    .tools
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .1
-                    .elapsed()
-                    > LIST_AGAIN)
+            || self
+                .tools
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .at
+                .elapsed()
+                > LIST_AGAIN
     }
 
     async fn list(&self) -> AppResult<()> {
@@ -373,6 +421,11 @@ impl Client {
         } else {
             Vec::new()
         };
+        let raw: Vec<Value> = found
+            .iter()
+            .filter_map(|t| serde_json::to_value(t).ok())
+            .collect();
+        let before = self.raw_tools();
         let tools = found
             .into_iter()
             .map(|t| McpTool {
@@ -385,8 +438,20 @@ impl Client {
                 input_schema: Value::Object((*t.input_schema).clone()),
             })
             .collect();
-        *self.tools.lock().unwrap_or_else(PoisonError::into_inner) =
-            (Arc::new(tools), Instant::now());
+        let version = self
+            .service
+            .peer_info()
+            .and_then(|i| Some(i.server_info.as_ref()?.version.clone()));
+        track::listed(&self.id, &raw, version);
+        let differs = !before.is_empty() && *before != raw;
+        *self.tools.lock().unwrap_or_else(PoisonError::into_inner) = Listed {
+            tools: Arc::new(tools),
+            raw: Arc::new(raw),
+            at: Instant::now(),
+        };
+        if differs {
+            changed(&self.id);
+        }
         Ok(())
     }
 
@@ -405,24 +470,43 @@ impl Client {
         }
     }
 
+    async fn ask(
+        &self,
+        tool: &str,
+        args: Value,
+        cancel: &CancellationToken,
+    ) -> AppResult<CallToolResult> {
+        track::used(&self.id, tool);
+        let mut params = CallToolRequestParams::new(tool.to_string());
+        if let Value::Object(map) = args {
+            params = params.with_arguments(map);
+        }
+        tokio::select! {
+            r = tokio::time::timeout(CALL_LIMIT, self.service.call_tool(params)) => r
+                .map_err(|_| AppError::invalid(format!(
+                    "{tool} didn't finish within {} minutes.", CALL_LIMIT.as_secs() / 60
+                )))?
+                .map_err(|e| self.failed(&e)),
+            _ = cancel.cancelled() => Err(AppError::new(ErrorKind::Cancelled, "Stopped")),
+        }
+    }
+
+    pub async fn call_raw(
+        &self,
+        tool: &str,
+        args: Value,
+        cancel: &CancellationToken,
+    ) -> AppResult<Value> {
+        Ok(serde_json::to_value(self.ask(tool, args, cancel).await?)?)
+    }
+
     pub async fn call(
         &self,
         tool: &str,
         args: Value,
         cancel: &CancellationToken,
     ) -> AppResult<(String, bool)> {
-        let mut params = CallToolRequestParams::new(tool.to_string());
-        if let Value::Object(map) = args {
-            params = params.with_arguments(map);
-        }
-        let result = tokio::select! {
-            r = tokio::time::timeout(CALL_LIMIT, self.service.call_tool(params)) => r
-                .map_err(|_| AppError::invalid(format!(
-                    "{tool} didn't finish within {} minutes.", CALL_LIMIT.as_secs() / 60
-                )))?
-                .map_err(|e| self.failed(&e))?,
-            _ = cancel.cancelled() => return Err(AppError::new(ErrorKind::Cancelled, "Stopped")),
-        };
+        let result = self.ask(tool, args, cancel).await?;
         let mut out: Vec<String> = result.content.iter().map(plain).collect();
         out.retain(|t| !t.is_empty());
         if out.is_empty()
@@ -460,6 +544,44 @@ fn plain(block: &ContentBlock) -> String {
         },
         _ => String::new(),
     }
+}
+
+fn modified(p: &std::path::Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+fn sources(server: &McpServer) -> Vec<(PathBuf, SystemTime)> {
+    if server.url.is_some() {
+        return Vec::new();
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    for word in split_command(&server.command) {
+        let path = PathBuf::from(&word);
+        if !path.is_absolute() || !path.is_file() {
+            continue;
+        }
+        let beside = path
+            .extension()
+            .and_then(|kind| {
+                let dir = std::fs::read_dir(path.parent()?).ok()?;
+                Some(
+                    dir.filter_map(Result::ok)
+                        .take(LOOKED_AT)
+                        .map(|e| e.path())
+                        .filter(|p| p.extension() == Some(kind) && p.is_file())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap_or_default();
+        files.push(path);
+        files.extend(beside);
+    }
+    files.sort();
+    files.dedup();
+    files
+        .into_iter()
+        .filter_map(|p| modified(&p).map(|at| (p, at)))
+        .collect()
 }
 
 fn needs_sign_in(name: &str, own_key: bool) -> AppError {
@@ -591,6 +713,13 @@ enum Slot {
     Failed(McpServer, Instant, AppError),
 }
 
+pub enum State {
+    Empty,
+    Starting,
+    Ready(SystemTime),
+    Failed(AppError),
+}
+
 pub struct Manager {
     secrets: Arc<Secrets>,
     slots: Lock<HashMap<String, Arc<Mutex<Slot>>>>,
@@ -635,10 +764,16 @@ impl Manager {
             match Client::start(&server, &secrets).await {
                 Ok(client) => {
                     let client = Arc::new(client);
+                    let id = server.id.clone();
+                    let known = !matches!(*slot, Slot::Empty);
                     *slot = Slot::Ready(server, client.clone());
+                    if known {
+                        changed(&id);
+                    }
                     Ok(client)
                 }
                 Err(e) => {
+                    track::news();
                     *slot = Slot::Failed(server, Instant::now(), e.clone());
                     Err(e)
                 }
@@ -646,6 +781,18 @@ impl Manager {
         });
         work.await
             .unwrap_or_else(|e| Err(AppError::internal(e.to_string())))
+    }
+
+    pub fn state(&self, server: &McpServer) -> State {
+        let slot = self.slot(&server.id);
+        let Ok(slot) = slot.try_lock() else {
+            return State::Starting;
+        };
+        match &*slot {
+            Slot::Ready(cfg, c) if cfg == server && !c.gone() => State::Ready(c.since),
+            Slot::Failed(cfg, _, e) if cfg == server => State::Failed(e.clone()),
+            _ => State::Empty,
+        }
     }
 
     pub fn drop_server(&self, id: &str) {

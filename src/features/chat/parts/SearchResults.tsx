@@ -1,5 +1,5 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink } from "lucide-react";
+import { openLink } from "@/lib/openLink";
 import type { SearchResult } from "@/lib/types";
 
 export function hostOf(url: string) {
@@ -18,7 +18,7 @@ export function SearchResults({ results }: { results: SearchResult[] }) {
           <button
             type="button"
             title={r.url}
-            onClick={() => openUrl(r.url).catch(() => {})}
+            onClick={() => void openLink(r.url)}
             className="group/link block w-full px-3 py-2 text-left transition-colors hover:bg-glass"
           >
             <span className="flex items-baseline gap-2">

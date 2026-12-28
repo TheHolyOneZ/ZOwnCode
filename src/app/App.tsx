@@ -7,8 +7,10 @@ import { BackgroundFx } from "@/components/effects/BackgroundFx";
 import { Signal } from "@/components/effects/Signal";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatStage } from "@/features/chat/ChatStage";
+import { startCarry } from "@/features/files/carry";
 import { Sidebar, SidebarLine } from "@/features/sidebar/Sidebar";
 import { Titlebar } from "@/features/titlebar/Titlebar";
+import { useEditing } from "@/features/widgets/editing";
 import { MIN_CHAT } from "@/lib/arrange";
 import { cn } from "@/lib/cn";
 import { lazyView, preloadViews } from "@/lib/lazyView";
@@ -20,10 +22,13 @@ import { useLocal } from "@/stores/local";
 import { useMedia } from "@/stores/media";
 import { usePlan } from "@/stores/plan";
 import { useArrangement, useFit, useUi } from "@/stores/ui";
+import { useUsage } from "@/stores/usage";
 import { useGlobalShortcuts } from "./shortcuts";
 import { useLook } from "./useLook";
 
 const MemoriesView = lazyView(() => import("@/features/memories/MemoriesView"), "MemoriesView");
+const Builder = lazyView(() => import("@/features/build/Builder"), "Builder");
+const WidgetDialog = lazyView(() => import("@/features/widgets/WidgetDialog"), "WidgetDialog");
 const SkillsView = lazyView(() => import("@/features/skills/SkillsView"), "SkillsView");
 const ModelsView = lazyView(() => import("@/features/models/ModelsView"), "ModelsView");
 const StatsView = lazyView(() => import("@/features/stats/StatsView"), "StatsView");
@@ -65,6 +70,8 @@ export function App() {
   const docks = chatting && !big;
   const effects = useUi((s) => s.effects);
   const paletteOpen = useUi((s) => s.paletteOpen);
+  const building = useUi((x) => !!x.building);
+  const editing = useEditing((x) => x.open);
   const settingsOpen = useUi((s) => s.settingsOpen);
   const blank = useChats((s) => s.activeChatId === null) && view === "chat";
   const still = useUi((s) => s.stillPages) && !blank;
@@ -94,6 +101,8 @@ export function App() {
     void useLocal.getState().start();
     useMedia.getState().start();
     startLater();
+    startCarry();
+    void useUsage.getState().loadPrices();
   }, []);
 
   useEffect(() => {
@@ -148,7 +157,12 @@ export function App() {
                   >
                     <CrashGuard key={view} scope={view}>
                       <Suspense fallback={null}>
-                        {view === "chat" && <ChatStage />}
+                        {view === "chat" && (
+                          <div className={cn("contents", building && "invisible")}>
+                            <ChatStage />
+                          </div>
+                        )}
+                        {view === "chat" && building && <Builder />}
                         {view === "memories" && <MemoriesView />}
                         {view === "skills" && <SkillsView />}
                         {view === "models" && <ModelsView />}
@@ -187,6 +201,9 @@ export function App() {
           <Suspense fallback={null}>
             <DragLayer />
           </Suspense>
+          <OnceOpened open={editing}>
+            <WidgetDialog />
+          </OnceOpened>
           <OnceOpened open={paletteOpen}>
             <CommandPalette />
           </OnceOpened>

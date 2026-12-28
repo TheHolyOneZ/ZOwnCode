@@ -45,7 +45,9 @@ export function Edits({
       )}
       {hidden === 0 && beyond > 0 && (
         <p className="text-2xs text-fg-4">
-          {beyond} more {beyond === 1 ? "file is" : "files are"} listed under Changes.
+          {edits.some((e) => e.outside)
+            ? `${beyond} more ${beyond === 1 ? "file" : "files"} changed.`
+            : `${beyond} more ${beyond === 1 ? "file is" : "files are"} listed under Changes.`}
         </p>
       )}
     </div>
@@ -107,6 +109,7 @@ function EditCard({ call, edit: shown, named }: { call: ToolCall; edit: Edit; na
               {note === "new" ? "New" : "Deleted"}
             </span>
           )}
+          {edit.outside && <span className="shrink-0 text-fg-4">Outside the project</span>}
           <Delta added={added} removed={removed} className="ml-auto" />
           {note === "deleted" ? <span className="w-1.5" /> : openFile}
         </div>
