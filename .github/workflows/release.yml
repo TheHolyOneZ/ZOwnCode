@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.look.outputs.build }}
+      draft: ${{ steps.draft.outputs.id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +48,46 @@ jobs:
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Read the version
+        if: steps.look.outputs.build == 'true'
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+
+      - name: Write the text from the changelog
+        if: steps.look.outputs.build == 'true'
+        run: |
+          awk -v v="$VERSION" '$1 == "##" { on = ($2 == v); next } on' CHANGELOG.md |
+            perl -0pe 's/(?<=\S)\n *(?=[^\s#|-])/ /g; s/\A\s+|\s+\z//g' > body.md
+          printf '\n\n### Downloads\n\n%s\n\n%s\n' \
+            "Windows: the setup .exe or the .msi. macOS 13 or newer: the .dmg. Debian, Ubuntu and Mint: the .deb. Fedora: the .rpm. Arch, openSUSE and others: the .AppImage." \
+            "The files aren't signed, so Windows and macOS warn you at the first start. [What to do then](https://github.com/$GITHUB_REPOSITORY#install) is in the README." >> body.md
+          cat body.md
+
+      - name: Remove older drafts of this version
+        if: steps.look.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" |
+            while read -r id; do
+              echo "Deleting the older draft $id"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            done
+
+      - name: Create the draft while this commit is still on its branch
+        id: draft
+        if: steps.look.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --rawfile body body.md \
+            '{tag_name: $tag, target_commitish: $sha, name: "ZOwnCode \($tag)", body: $body, draft: true, prerelease: false}' |
+            gh api -X POST "repos/$GITHUB_REPOSITORY/releases" --input - --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   windows:
     name: Windows (NSIS and MSI)
@@ -193,10 +234,11 @@ jobs:
 
   release:
     name: Draft release
-    needs: [windows, macos, linux]
+    needs: [check, windows, macos, linux]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
+      DRAFT: ${{ needs.check.outputs.draft }}
     steps:
       - uses: actions/checkout@v4
 
@@ -205,15 +247,6 @@ jobs:
           version=$(jq -r .version src-tauri/tauri.conf.json)
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=v$version" >> "$GITHUB_ENV"
-
-      - name: Write the text from the changelog
-        run: |
-          awk -v v="$VERSION" '$1 == "##" { on = ($2 == v); next } on' CHANGELOG.md |
-            perl -0pe 's/(?<=\S)\n *(?=[^\s#|-])/ /g; s/\A\s+|\s+\z//g' > body.md
-          printf '\n\n### Downloads\n\n%s\n\n%s\n' \
-            "Windows: the setup .exe or the .msi. macOS 13 or newer: the .dmg. Debian, Ubuntu and Mint: the .deb. Fedora: the .rpm. Arch, openSUSE and others: the .AppImage." \
-            "The files aren't signed, so Windows and macOS warn you at the first start. [What to do then](https://github.com/$GITHUB_REPOSITORY#install) is in the README." >> body.md
-          cat body.md
 
       - uses: actions/download-artifact@v4
         with:
@@ -229,14 +262,19 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Remove older drafts of this version
+      - name: Add the files to the draft
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
-            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" |
-            while read -r id; do
-              echo "Deleting the older draft $id"
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
-            done
+          for file in out/*; do
+            name=$(basename "$file")
+            old=$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT/assets" --paginate \
+              --jq ".[] | select(.name == \"$name\") | .id")
+            [ -z "$old" ] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"
+            curl -sS --fail-with-body --retry 3 -X POST -T "$file" -o /dev/null \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$DRAFT/assets?name=$name"
+            echo "Added $name"
+          done
 
       - name: Move the tag to this commit if there is one
         run: |
@@ -246,17 +284,3 @@ jobs:
             echo "$TAG was at $old and moves to $GITHUB_SHA"
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
           fi
-
-      - name: Create the draft
-        run: |
-          id=$(jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --rawfile body body.md \
-            '{tag_name: $tag, target_commitish: $sha, name: "ZOwnCode \($tag)", body: $body, draft: true, prerelease: false}' |
-            gh api -X POST "repos/$GITHUB_REPOSITORY/releases" --input - --jq .id)
-          for file in out/*; do
-            name=$(basename "$file")
-            curl -sS --fail-with-body --retry 3 -X POST -T "$file" -o /dev/null \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Content-Type: application/octet-stream" \
-              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$name"
-            echo "Added $name"
-          done
