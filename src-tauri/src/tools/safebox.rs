@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 use crate::db::Db;
 use crate::domain::{ApprovalMode, Chat};
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::state::AppState;
 
 const KEY: &str = "safebox";
@@ -289,9 +289,9 @@ fn profile(write: &[PathBuf]) -> String {
     out
 }
 
-#[cfg(target_os = "linux")]
-fn trouble(e: impl std::fmt::Display) -> AppError {
-    AppError::internal(format!(
+#[cfg(not(target_os = "macos"))]
+fn trouble(e: impl std::fmt::Display) -> crate::error::AppError {
+    crate::error::AppError::internal(format!(
         "This chat should stay inside its project, but that couldn't be set up: {e}"
     ))
 }
