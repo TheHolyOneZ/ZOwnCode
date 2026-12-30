@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, Manager};
 use tokio::sync::Notify;
@@ -26,6 +27,7 @@ fn wanted(app: &AppHandle) -> bool {
         return false;
     }
     desktop.later() > 0
+        || desktop.planned_awake.load(Ordering::Relaxed)
         || app
             .state::<Arc<AppState>>()
             .runs

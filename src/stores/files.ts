@@ -1,13 +1,16 @@
+import { useMemo } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { isVisible, placeOf } from "@/lib/arrange";
+import { type Arrangement, isVisible, type PanelId, placeOf } from "@/lib/arrange";
 import { errorMessage, fileIpc } from "@/lib/ipc";
 import { between, isInside, moved, nameOf, parentOf, stripLine } from "@/lib/paths";
 import { inTauri } from "@/lib/platform";
 import type { FilePlace, OpenFile } from "@/lib/types";
+import { IS_PANEL, keptByMain, SPEC } from "@/lib/windows";
 import { useChats } from "./chats";
 import { arrangementOf, fitNow, useUi } from "./ui";
+import { editorWindow, home, sendTo } from "./windows";
 
 export interface Doc {
   path: string;
@@ -15,7 +18,16 @@ export interface Doc {
   newer?: boolean;
   gone?: boolean;
   seen?: string;
+  quiet?: boolean;
 }
+
+export interface Room {
+  paths: string[];
+  active: string | null;
+  at: number;
+}
+
+export type Scope = "all" | "chat";
 
 export type PageView = "code" | "split" | "page";
 
@@ -31,6 +43,7 @@ interface Draft {
 export interface Jump {
   path: string;
   line: number;
+  column?: number;
   n: number;
 }
 
@@ -52,12 +65,18 @@ interface FilesState {
   treeWidth: number;
   pageView: PageView;
   version: number;
+  rooms: Record<string, Room>;
 
+  load: (path: string, quiet?: boolean) => Promise<boolean>;
+  enterRoom: (id: string) => Promise<void>;
+  moveRoom: (from: string, to: string) => void;
+  pickIn: (id: string, path: string) => void;
+  leaveRoom: (id: string, path: string, force?: boolean) => void;
   setRoot: (path: string, remember?: boolean) => void;
   loadPlaces: () => Promise<void>;
   restore: () => Promise<void>;
   toggle: (path: string, open?: boolean) => void;
-  open: (path: string, line?: number) => Promise<boolean>;
+  open: (path: string, line?: number, column?: number) => Promise<boolean>;
   activate: (path: string) => void;
   showTree: () => void;
   changed: (path: string, text: string) => void;
@@ -78,6 +97,8 @@ interface FilesState {
 const MAX_RECENT = 6;
 const MAX_REOPENED = 10;
 const MAX_DRAFT = 400_000;
+const MAX_ROOMS = 60;
+const MAX_IN_ROOM = 12;
 let jumps = 0;
 let restored = false;
 
@@ -89,6 +110,27 @@ const here = () => {
   const chat = chats.find((c) => c.id === activeChatId);
   return { chatId: chat?.id, projectIds: chat?.projectIds ?? draft.projectIds };
 };
+
+export const roomIn = (s: { activeChatId: string | null; draft: { projectIds: string[] } }) =>
+  s.activeChatId ?? `new:${s.draft.projectIds[0] ?? ""}`;
+
+const put = (rooms: Record<string, Room>, id: string, path: string): Record<string, Room> => {
+  const before = rooms[id]?.paths ?? [];
+  const paths = before.includes(path) ? before : [...before, path].slice(-MAX_IN_ROOM);
+  return { ...rooms, [id]: { paths, active: path, at: Date.now() } };
+};
+
+const taken = (room: Room, path: string): Room => {
+  const at = room.paths.indexOf(path);
+  const paths = room.paths.filter((p) => p !== path);
+  const next = room.active === path ? paths[Math.min(at, paths.length - 1)] : room.active;
+  return { ...room, paths, active: next ?? null };
+};
+
+const takenFromAll = (rooms: Record<string, Room>, path: string) =>
+  Object.fromEntries(
+    Object.entries(rooms).map(([id, r]) => [id, r.paths.includes(path) ? taken(r, path) : r]),
+  );
 
 const without = <T>(map: Record<string, T>, key: string) => {
   const { [key]: _, ...rest } = map;
@@ -119,6 +161,76 @@ export const useFiles = create<FilesState>()(
         treeWidth: TREE_W,
         pageView: "code",
         version: 0,
+        rooms: {},
+
+        load: async (path, quiet = false) => {
+          const show = () =>
+            set((s) => ({
+              docs: s.docs.map((d) => (d.path === path && !quiet ? { ...d, quiet: false } : d)),
+            }));
+          const there = () => get().docs.some((d) => d.path === path);
+          if (there()) {
+            show();
+            return true;
+          }
+          const file = await fileIpc.open(path).catch(() => null);
+          if (there()) {
+            show();
+            return true;
+          }
+          if (!file) return false;
+          set((s) => {
+            const draft = s.drafts[path];
+            const doc: Doc = { path, file, quiet, newer: !!draft && draft.hash !== file.hash };
+            return {
+              docs: [...s.docs, doc],
+              dirty: draft ? { ...s.dirty, [path]: true } : s.dirty,
+            };
+          });
+          return true;
+        },
+
+        enterRoom: async (id) => {
+          const room = get().rooms[id];
+          if (!room || !inTauri) return;
+          for (const path of room.paths) {
+            if (get().docs.some((d) => d.path === path)) continue;
+            if (!(await get().load(path, true)))
+              set((s) => ({ rooms: takenFromAll(s.rooms, path) }));
+          }
+        },
+
+        moveRoom: (from, to) =>
+          set((s) => {
+            const room = s.rooms[from];
+            return room ? { rooms: { ...without(s.rooms, from), [to]: room } } : {};
+          }),
+
+        pickIn: (id, path) => set((s) => ({ rooms: put(s.rooms, id, path) })),
+
+        leaveRoom: (id, path, force = false) => {
+          const doc = get().docs.find((d) => d.path === path);
+          if (doc?.quiet && get().dirty[path] && !force) {
+            set({ closing: path });
+            return;
+          }
+          set((s) => {
+            const room = s.rooms[id];
+            if (!room) return {};
+            const rooms = { ...s.rooms, [id]: taken(room, path) };
+            const used = Object.values(rooms).some((r) => r.paths.includes(path));
+            const drop = doc?.quiet && !used;
+            return {
+              rooms,
+              closing: null,
+              ...(drop && {
+                docs: s.docs.filter((d) => d.path !== path),
+                dirty: without(s.dirty, path),
+                drafts: without(s.drafts, path),
+              }),
+            };
+          });
+        },
 
         setRoot: (root, remember = true) =>
           set((s) => ({
@@ -142,6 +254,7 @@ export const useFiles = create<FilesState>()(
         restore: async () => {
           if (restored || !inTauri) return;
           restored = true;
+          if (SPEC?.path) return;
           const { drafts, last, docs } = get();
           const wanted = [...new Set([...(last?.paths ?? []), ...Object.keys(drafts)])];
           const stamps = await fileIpc.stamps(wanted).catch(() => []);
@@ -157,7 +270,7 @@ export const useFiles = create<FilesState>()(
         toggle: (path, open) =>
           set((s) => ({ expanded: { ...s.expanded, [path]: open ?? !s.expanded[path] } })),
 
-        open: async (path, line) => {
+        open: async (path, line, column) => {
           const known = get().docs.find((d) => d.path === path && !d.gone);
           if (!known) {
             try {
@@ -179,14 +292,19 @@ export const useFiles = create<FilesState>()(
           }
           set((s) => {
             const { root } = s;
+            const room = roomIn(useChats.getState());
             const expanded = { ...s.expanded };
             if (root && isInside(path, root))
               for (const p of between(path, root)) expanded[p] = true;
             return {
               active: path,
               pane: "doc",
+              docs: known?.quiet
+                ? s.docs.map((d) => (d.path === path ? { ...d, quiet: false } : d))
+                : s.docs,
+              rooms: put(s.rooms, room, path),
               expanded,
-              jump: line ? { path, line, n: ++jumps } : s.jump,
+              jump: line ? { path, line, column, n: ++jumps } : s.jump,
             };
           });
           return true;
@@ -198,7 +316,7 @@ export const useFiles = create<FilesState>()(
         changed: (path, text) =>
           set((s) => {
             const doc = s.docs.find((d) => d.path === path);
-            if (!doc) return {};
+            if (!doc || text === textOf(doc, s.drafts)) return {};
             if (text === doc.file.text && !doc.newer && !doc.gone)
               return { dirty: without(s.dirty, path), drafts: without(s.drafts, path) };
             return {
@@ -275,13 +393,16 @@ export const useFiles = create<FilesState>()(
             return;
           }
           set((s) => {
-            const at = s.docs.findIndex((d) => d.path === path);
+            const tabs = s.docs.filter((d) => !d.quiet || d.path === path);
+            const at = tabs.findIndex((d) => d.path === path);
+            const rest = tabs.filter((d) => d.path !== path);
             const docs = s.docs.filter((d) => d.path !== path);
-            const next = s.active === path ? docs[Math.min(at, docs.length - 1)]?.path : s.active;
+            const next = s.active === path ? rest[Math.min(at, rest.length - 1)]?.path : s.active;
             return {
               docs,
+              rooms: takenFromAll(s.rooms, path),
               active: next ?? null,
-              pane: docs.length > 0 ? s.pane : "tree",
+              pane: rest.length > 0 ? s.pane : "tree",
               closing: null,
               dirty: without(s.dirty, path),
               drafts: without(s.drafts, path),
@@ -338,6 +459,12 @@ export const useFiles = create<FilesState>()(
               dirty: keys(s.dirty),
               drafts: keys(s.drafts),
               expanded: keys(s.expanded),
+              rooms: Object.fromEntries(
+                Object.entries(s.rooms).map(([id, r]) => [
+                  id,
+                  { ...r, paths: r.paths.map(at), active: r.active && at(r.active) },
+                ]),
+              ),
               version: s.version + 1,
             };
           }),
@@ -353,18 +480,28 @@ export const useFiles = create<FilesState>()(
     },
     {
       name: "zowncode.files",
+      storage: keptByMain(),
       version: 1,
       partialize: (s) => ({
         recent: s.recent,
         last: restored
           ? {
-              paths: s.docs.map((d) => d.path).slice(-MAX_REOPENED),
+              paths: s.docs
+                .filter((d) => !d.quiet)
+                .map((d) => d.path)
+                .slice(-MAX_REOPENED),
               active: s.active,
               pane: s.pane,
             }
           : s.last,
         wrap: s.wrap,
         treeWidth: s.treeWidth,
+        rooms: Object.fromEntries(
+          Object.entries(s.rooms)
+            .filter(([, r]) => r.paths.length > 0)
+            .sort(([, a], [, b]) => b.at - a.at)
+            .slice(0, MAX_ROOMS),
+        ),
         drafts: Object.fromEntries(
           Object.entries(s.drafts).filter(([, d]) => d.text.length <= MAX_DRAFT),
         ),
@@ -372,6 +509,39 @@ export const useFiles = create<FilesState>()(
     },
   ),
 );
+
+useChats.subscribe((s, before) => {
+  const id = s.activeChatId;
+  if (!id || before.activeChatId || before.chats.some((c) => c.id === id)) return;
+  useFiles.getState().moveRoom(roomIn(before), id);
+});
+
+export interface Tabs {
+  docs: Doc[];
+  active: string | null;
+  room: string | null;
+}
+
+const NO_ROOM: Room = { paths: [], active: null, at: 0 };
+
+export function useTabs(scope: Scope): Tabs {
+  const room = useChats(roomIn);
+  const all = useFiles((s) => s.docs);
+  const active = useFiles((s) => s.active);
+  const { paths, active: here } = useFiles((s) => s.rooms[room] ?? NO_ROOM);
+  return useMemo(() => {
+    if (scope === "all") return { docs: all.filter((d) => !d.quiet), active, room: null };
+    const docs = paths.flatMap((p) => all.find((d) => d.path === p) ?? []);
+    const shown = docs.some((d) => d.path === here) ? here : (docs.at(-1)?.path ?? null);
+    return { docs, active: shown, room };
+  }, [scope, all, active, paths, here, room]);
+}
+
+export const showTab = (tabs: Tabs, path: string) =>
+  tabs.room ? useFiles.getState().pickIn(tabs.room, path) : useFiles.getState().activate(path);
+
+export const closeTab = (tabs: Tabs, path: string) =>
+  tabs.room ? useFiles.getState().leaveRoom(tabs.room, path) : useFiles.getState().close(path);
 
 export function placeFor(path: string, places: FilePlace[], root: string | null): string | null {
   if (root && isInside(path, root)) return root;
@@ -381,28 +551,51 @@ export function placeFor(path: string, places: FilePlace[], root: string | null)
   return fits[0]?.path ?? parentOf(path);
 }
 
+const EDITORS: PanelId[] = ["editor", "project-editor"];
+
+function editorIn(a: Arrangement): PanelId {
+  return (
+    EDITORS.find((id) => isVisible(a, id)) ?? EDITORS.find((id) => !!placeOf(a, id)) ?? "editor"
+  );
+}
+
 export function showFiles(panel: "files" | "editor" = "files") {
   const ui = useUi.getState();
   if (ui.view !== "chat") ui.setView("chat");
-  ui.showPanel(panel);
+  ui.showPanel(panel === "editor" ? editorIn(arrangementOf(ui)) : panel);
 }
 
 export function showEditor() {
   const ui = useUi.getState();
   if (ui.view !== "chat" || ui.bigPanel === "files") return;
   const before = arrangementOf(ui);
-  if (!placeOf(before, "editor")) return;
-  if (!isVisible(before, "editor")) ui.showPanel("editor");
-  const at = placeOf(arrangementOf(useUi.getState()), "editor");
-  if (at && fitNow()[at.side] === 0) ui.setBigPanel("editor");
+  const panel = editorIn(before);
+  if (!placeOf(before, panel)) return;
+  if (!isVisible(before, panel)) ui.showPanel(panel);
+  const at = placeOf(arrangementOf(useUi.getState()), panel);
+  if (at && fitNow()[at.side] === 0) ui.setBigPanel(panel);
+}
+
+function elsewhere(): string | undefined {
+  if (SPEC?.path) return undefined;
+  const editor = editorWindow();
+  if (editor) return editor.id;
+  if (!IS_PANEL || SPEC?.panel === "editor" || SPEC?.panel === "project-editor") return undefined;
+  const a = arrangementOf(useUi.getState());
+  const alone = SPEC?.panel === "files" && !EDITORS.some((id) => placeOf(a, id));
+  return alone ? undefined : home();
 }
 
 export async function openAndShow(path: string, line?: number) {
-  if (await useFiles.getState().open(path, line)) showEditor();
+  const other = elsewhere();
+  if (other) return sendTo(other, { do: "open", path, line });
+  if ((await useFiles.getState().open(path, line)) && !IS_PANEL) showEditor();
 }
 
-export async function openInPanel(path: string, line?: number) {
-  showFiles("editor");
+export async function openInPanel(path: string, line?: number, column?: number) {
+  const other = elsewhere();
+  if (other) return sendTo(other, { do: "open", path, line, column });
+  if (!IS_PANEL) showFiles("editor");
   const known = useFiles
     .getState()
     .places.some((p) => p.kind === "project" && isInside(path, p.path));
@@ -410,7 +603,7 @@ export async function openInPanel(path: string, line?: number) {
   const files = useFiles.getState();
   const root = placeFor(path, files.places, files.root);
   if (root && root !== files.root) files.setRoot(root);
-  await files.open(path, line);
+  await files.open(path, line, column);
 }
 
 export async function openNamed(name: string, line?: number): Promise<boolean> {

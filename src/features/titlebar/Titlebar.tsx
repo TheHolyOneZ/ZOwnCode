@@ -150,6 +150,10 @@ function Crumb() {
     skills: "Skills",
     models: "Models",
     stats: "Usage",
+    projects: "All projects",
+    compare: "Side by side",
+    news: "What happened",
+    planned: "Planned tasks",
     project: projects.find((p) => p.id === shownId)?.name ?? "Project",
     chat: studio ? "New image or video" : "New chat",
   }[view];

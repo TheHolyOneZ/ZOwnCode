@@ -13,7 +13,9 @@ pub fn save_kit(state: St<'_>, kit: Kit) -> AppResult<Kit> {
     if kit.name.trim().is_empty() {
         return Err(AppError::invalid("Give the kit a name."));
     }
-    state.db.save_kit(&kit)
+    let kit = state.db.save_kit(&kit)?;
+    crate::mcp::changed(crate::mcp::ALL);
+    Ok(kit)
 }
 
 #[tauri::command(async)]
@@ -28,7 +30,9 @@ pub fn project_kits(state: St<'_>, project_id: String) -> AppResult<Vec<String>>
 
 #[tauri::command]
 pub fn set_project_kits(state: St<'_>, project_id: String, kit_ids: Vec<String>) -> AppResult<()> {
-    state.db.set_project_kits(&project_id, &kit_ids)
+    state.db.set_project_kits(&project_id, &kit_ids)?;
+    crate::mcp::changed(crate::mcp::ALL);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -41,5 +45,7 @@ pub fn chat_tools(state: St<'_>, chat_id: String) -> AppResult<ChatTools> {
 
 #[tauri::command]
 pub fn set_chat_tools(state: St<'_>, chat_id: String, tools: ChatTools) -> AppResult<()> {
-    state.db.set_setting(&chat_tools_key(&chat_id), &tools)
+    state.db.set_setting(&chat_tools_key(&chat_id), &tools)?;
+    crate::mcp::changed(crate::mcp::ALL);
+    Ok(())
 }

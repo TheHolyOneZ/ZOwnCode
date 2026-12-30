@@ -752,6 +752,7 @@ fn finish(state: Arc<AppState>, app: AppHandle, chat: &Chat, run_id: &str, resul
     };
     state.inbox.close(&chat.id);
     state.runs.finish(&chat.id, run_id);
+    crate::planned::finished(&state, &app, &chat.id, error.as_deref(), later.is_some());
     emit(
         &app,
         AgentEvent::RunFinished {

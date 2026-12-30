@@ -164,7 +164,7 @@ function mcpParts(name: string): [string, string] | null {
 }
 
 const look = (name: string): ToolLook =>
-  LOOK[name] ??
+  LOOK[mcpParts(name)?.[1] === "use_skill" ? "skill" : name] ??
   (mcpParts(name)
     ? { icon: Plug, verb: "Used", activeVerb: "Using" }
     : { icon: Wrench, verb: name, activeVerb: name });
@@ -221,7 +221,7 @@ function subject(call: ToolCall, partial?: string): string {
   if (m?.kind === "fetch") return m.url.replace(/^https?:\/\//, "");
   if (m?.kind === "search") return m.query;
   if (m?.kind === "helpers") return "";
-  if (m?.kind === "mcp") return m.tool;
+  if (m?.kind === "mcp") return m.tool === "use_skill" ? String(call.input?.name ?? "") : m.tool;
   const mp = mcpParts(call.name);
   if (mp) return mp[1] || mp[0];
   const i = call.input;
@@ -293,7 +293,7 @@ function detail(call: ToolCall, partial?: string): React.ReactNode {
         ? `${m.results.length} ${m.results.length === 1 ? "result" : "results"}${m.site ? ` from ${m.site}` : ""}`
         : null;
     case "mcp":
-      return `from ${m.server}`;
+      return m.tool === "use_skill" ? null : `from ${m.server}`;
     case "picture":
       return `with ${m.model}`;
     case "read":

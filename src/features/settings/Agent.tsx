@@ -6,19 +6,34 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { ModelPicker } from "@/features/composer/ModelPicker";
 import { cn } from "@/lib/cn";
+import type { KeepDays } from "@/lib/desk";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { findModel } from "@/lib/models";
+import { fitting, MODE_NAME, MODES } from "@/lib/modes";
 import { inTauri } from "@/lib/platform";
-import type { ApprovalMode, ApprovalRule, ModelInfo, ModelRef } from "@/lib/types";
+import type { ApprovalMode, ApprovalRule, ChatMode, ModelInfo, ModelRef } from "@/lib/types";
 import { useChats } from "@/stores/chats";
 import { useChecks } from "@/stores/checks";
 import { useMemories } from "@/stores/memories";
 import { useUi } from "@/stores/ui";
 import { Group, Header, Row, Rows } from "./parts";
+import { SafeBox } from "./SafeBox";
 
 export function Agent() {
   const defaultApproval = useUi((s) => s.defaultApproval);
-  const setDefaultApproval = useUi((s) => s.setDefaultApproval);
+  const defaultMode = useUi((s) => s.defaultMode);
   const ownCopies = useUi((s) => s.ownCopies);
+  const keepProjects = useUi((s) => s.keepProjects);
+  const setKeepProjects = useUi((s) => s.setKeepProjects);
+  const setDefaultApproval = (approvalMode: ApprovalMode) => {
+    useUi.getState().setDefaultApproval(approvalMode);
+    useChats.getState().setDraft({ approvalMode });
+  };
+  const setDefaultMode = (mode: ChatMode) => {
+    useUi.getState().setDefaultMode(mode);
+    const { models, draft, setDraft } = useChats.getState();
+    setDraft({ mode: fitting(mode, findModel(models, draft.model)?.providerKind) });
+  };
   const setOwnCopies = (on: boolean) => {
     useUi.getState().setOwnCopies(on);
     useChats.getState().setDraft({ ownCopy: on });
@@ -66,7 +81,21 @@ export function Agent() {
       <Rows>
         <Row
           label="New chats start in"
-          hint="You can still change it per chat from the message box."
+          hint={
+            defaultMode === "native"
+              ? "Runs Claude Code or Codex as installed. With any other model, a new chat starts in Agent."
+              : "The mode every new chat begins with. You can still change it per chat from the message box."
+          }
+        >
+          <Segmented<ChatMode>
+            value={defaultMode}
+            onChange={setDefaultMode}
+            options={MODES.map((value) => ({ value, label: MODE_NAME[value] }))}
+          />
+        </Row>
+        <Row
+          label="Approval in new chats"
+          hint="How much they may do without asking. This too can be changed per chat."
         >
           <Segmented<ApprovalMode>
             value={defaultApproval}
@@ -75,6 +104,23 @@ export function Agent() {
               { value: "ask", label: "Ask first" },
               { value: "auto_edit", label: "Auto-edit" },
               { value: "full_auto", label: "Full auto" },
+            ]}
+          />
+        </Row>
+        <SafeBox />
+        <Row
+          label="Projects stay in the sidebar for"
+          hint="Counted from when you last used them. Pinned projects and projects with work going on always stay. All of them are under All projects."
+        >
+          <Segmented<string>
+            value={String(keepProjects)}
+            onChange={(days) => setKeepProjects(Number(days) as KeepDays)}
+            options={[
+              { value: "1", label: "1 day" },
+              { value: "3", label: "3 days" },
+              { value: "7", label: "1 week" },
+              { value: "30", label: "1 month" },
+              { value: "0", label: "Always" },
             ]}
           />
         </Row>

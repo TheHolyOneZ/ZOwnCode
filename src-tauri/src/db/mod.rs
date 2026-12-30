@@ -5,6 +5,8 @@ pub mod kits;
 pub mod memories;
 pub mod messages;
 mod migrations;
+pub mod news;
+pub mod planned;
 pub mod projects;
 pub mod providers;
 pub mod runs;

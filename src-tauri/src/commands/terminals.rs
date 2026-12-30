@@ -72,6 +72,7 @@ pub fn open_terminal(app: AppHandle, state: St<'_>, at: NewTerminal) -> AppResul
         cwd,
         by_agent: false,
         shell: shell.or_else(|| app.state::<Desktop>().settings().terminal_shell),
+        inside: None,
         cols,
         rows,
     };
@@ -96,6 +97,7 @@ pub fn rerun_terminal(
         cwd: PathBuf::from(old.info().cwd),
         by_agent: old.by_agent,
         shell: app.state::<Desktop>().settings().terminal_shell,
+        inside: None,
         cols,
         rows,
     };

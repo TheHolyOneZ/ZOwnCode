@@ -148,6 +148,24 @@ impl Where {
             .collect()
     }
 
+    pub fn known_to(&self, kind: ProviderKind) -> HashSet<String> {
+        let codex = |path: &Path| {
+            path.components().any(|c| c.as_os_str() == ".agents")
+                || path.starts_with(self.home.join(".codex"))
+                || self.codex.iter().any(|d| path.starts_with(d))
+        };
+        self.list()
+            .into_iter()
+            .filter(|t| t.shown.skill)
+            .filter(|t| match kind {
+                ProviderKind::ClaudeCode => t.known_to_claude,
+                ProviderKind::Codex => codex(&t.path),
+                _ => false,
+            })
+            .map(|t| t.shown.name)
+            .collect()
+    }
+
     pub fn find(&self, name: &str) -> Option<Typed> {
         self.list().into_iter().find(|t| t.shown.name == name)
     }

@@ -88,6 +88,8 @@ export function ProjectView() {
 }
 
 function Shown({ project }: { project: Project }) {
+  const touch = useChats((s) => s.touchProject);
+  useEffect(() => touch(project.id), [touch, project.id]);
   const tab = useUi((s) => s.projectTab);
   const setTab = useUi((s) => s.setProjectTab);
   const { overview, loading, error, reload } = useOverview(project.id);

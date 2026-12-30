@@ -7,6 +7,7 @@ import { showFiles } from "@/stores/files";
 import { openStudio } from "@/stores/media";
 import { wantTerminal } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
+import { openHere } from "@/stores/windows";
 
 const NUMBERS = PANELS.map((_, i) => String(i + 1));
 export const IN_TERMINAL = new Set(["`", "j", ...NUMBERS]);
@@ -74,6 +75,18 @@ export function useGlobalShortcuts() {
         case "k":
           e.preventDefault();
           ui.setPalette(!ui.paletteOpen);
+          break;
+        case "o":
+          e.preventDefault();
+          if (e.shiftKey) {
+            void openHere();
+            break;
+          }
+          ui.setView(ui.view === "projects" ? "chat" : "projects");
+          break;
+        case "h":
+          e.preventDefault();
+          ui.setView(ui.view === "news" ? "chat" : "news");
           break;
         case "b":
           e.preventDefault();

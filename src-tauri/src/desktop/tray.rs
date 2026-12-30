@@ -182,7 +182,7 @@ fn update(app: &AppHandle, view: &View) -> tauri::Result<()> {
             with_dot(&ICON, AMBER)
         }))?;
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(super::MAIN) {
         let count = view.waiting.len() as i64;
         let _ = window.set_badge_count((count > 0).then_some(count));
     }

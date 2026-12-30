@@ -1,5 +1,7 @@
 import {
+  AppWindow,
   Archive,
+  ArrowRightFromLine,
   AtSign,
   Brain,
   Copy,
@@ -27,6 +29,7 @@ import { useChats } from "@/stores/chats";
 import { NEW_CHAT, useDrafts } from "@/stores/drafts";
 import { useSelection } from "@/stores/selection";
 import { useUi } from "@/stores/ui";
+import { openChat, openProjectWindow } from "@/stores/windows";
 import { ProjectIcon } from "./ProjectIcon";
 
 export function reveal(projectId: string, path = "", chatId?: string) {
@@ -55,10 +58,25 @@ export function projectActions(project: Project, { onPage = false } = {}): Actio
       onSelect: () => ui.openProject(project.id),
     },
     { label: "New chat", icon: Plus, onSelect: () => chatIn(project.id) },
+    inTauri && {
+      label: "Open in a new window",
+      icon: AppWindow,
+      onSelect: () => void openProjectWindow(project.id),
+    },
     {
       label: "Browse files",
       icon: FolderTree,
       onSelect: () => ui.openProject(project.id, "files"),
+    },
+    {
+      label: project.pinned ? "Unpin" : "Pin to the sidebar",
+      icon: project.pinned ? PinOff : Pin,
+      onSelect: () => useChats.getState().pinProjects([project.id], !project.pinned),
+    },
+    {
+      label: "Put away",
+      icon: ArrowRightFromLine,
+      onSelect: () => useChats.getState().putAway([project.id]),
     },
     { label: "Project memories", icon: Brain, onSelect: () => ui.openMemories(project.id) },
     "-",
@@ -107,6 +125,11 @@ export function chatActions(chat: Chat, { onRename }: { onRename?: () => void } 
       label: "Select",
       icon: ListChecks,
       onSelect: () => useSelection.getState().toggleChat(chat.id),
+    },
+    inTauri && {
+      label: "Open in a new window",
+      icon: AppWindow,
+      onSelect: () => void openChat(chat.id),
     },
     {
       label: chat.pinned ? "Unpin" : "Pin",

@@ -11,6 +11,7 @@ import {
   Palette,
   Plug,
   ShieldCheck,
+  Smartphone,
   SquareTerminal,
   Workflow,
   X,
@@ -31,6 +32,7 @@ import { Desktop } from "./Desktop";
 import { Limits } from "./Limits";
 import { Models } from "./Models";
 import { Ollama } from "./Ollama";
+import { Phone } from "./Phone";
 import { Providers } from "./Providers";
 import { Shortcuts } from "./Shortcuts";
 import { TerminalSettings } from "./TerminalSettings";
@@ -63,6 +65,7 @@ const GROUPS: {
     title: "The app",
     items: [
       { id: "desktop", label: "Desktop", icon: Monitor },
+      { id: "phone", label: "Phone", icon: Smartphone },
       { id: "appearance", label: "Appearance", icon: Palette },
       { id: "terminal", label: "Terminal", icon: SquareTerminal },
       { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
@@ -156,6 +159,7 @@ export function SettingsDialog() {
             {section === "tools" && <Tools />}
             {section === "workflows" && <Workflows />}
             {section === "desktop" && <Desktop />}
+            {section === "phone" && <Phone />}
           </CrashGuard>
         </div>
       </DialogContent>

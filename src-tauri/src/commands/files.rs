@@ -160,7 +160,7 @@ pub struct TextSearch {
     pub cut: bool,
 }
 
-async fn aside<T: Send + 'static>(
+pub(super) async fn aside<T: Send + 'static>(
     work: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(work)
@@ -716,7 +716,12 @@ pub async fn search_text(
     aside(move || find_text(&full(&root)?, &query, case, pattern)).await
 }
 
-fn find_text(root: &Path, query: &str, case: bool, pattern: bool) -> AppResult<TextSearch> {
+pub(super) fn find_text(
+    root: &Path,
+    query: &str,
+    case: bool,
+    pattern: bool,
+) -> AppResult<TextSearch> {
     let mut out = TextSearch {
         files: Vec::new(),
         total: 0,

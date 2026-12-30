@@ -268,6 +268,32 @@ pub async fn revert_file(
 }
 
 #[tauri::command]
+pub async fn undo_change(
+    app: AppHandle,
+    state: St<'_>,
+    chat_id: String,
+    path: String,
+    at: usize,
+    old: Vec<String>,
+    new: Vec<String>,
+) -> AppResult<()> {
+    state.lsp.stop_unwatched();
+    let copies = copies_of(&state, &chat_id)?;
+    if worktrees::owner(&copies, Path::new(&path)).is_none()
+        && state.db.original(&chat_id, &path)?.is_none()
+    {
+        return Err(AppError::not_found("No changes recorded for this file."));
+    }
+    let moved = || AppError::invalid("This file has changed since then. Look at it again first.");
+    let now = std::fs::read(&path).map_err(|_| moved())?;
+    let now = String::from_utf8(now).map_err(|_| moved())?;
+    let back = diff::take_back(&now, at, &old, &new).ok_or_else(moved)?;
+    std::fs::write(&path, back)?;
+    emit(&app, AgentEvent::FilesChanged { chat_id });
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn revert_all(app: AppHandle, state: St<'_>, chat_id: String) -> AppResult<u32> {
     state.lsp.stop_unwatched();
     let copies = copies_of(&state, &chat_id)?;

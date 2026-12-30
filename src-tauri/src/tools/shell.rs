@@ -7,6 +7,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 
 use super::guard::Roots;
+use super::safebox::SafeBox;
 use super::{Outcome, str_arg};
 use crate::domain::ToolMeta;
 use crate::error::{AppError, AppResult, ErrorKind};
@@ -309,12 +310,16 @@ pub fn meta(plan: &CommandPlan, exit_code: Option<i32>) -> ToolMeta {
 
 pub async fn run(
     plan: &CommandPlan,
+    inside: Option<&SafeBox>,
     cancel: &CancellationToken,
     on_output: impl Fn(String),
 ) -> AppResult<Outcome> {
     let mut cmd = shell_command(&plan.command);
-    cmd.current_dir(&plan.cwd)
-        .stdin(Stdio::null())
+    cmd.current_dir(&plan.cwd);
+    if let Some(b) = inside {
+        cmd = b.around(cmd)?;
+    }
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .envs(QUIET_ENV)
@@ -437,7 +442,9 @@ mod tests {
             &json!({"command": "printf 'before\\377\\376\\nafter\\r\\n'; printf 'no newline'"}),
         )
         .unwrap();
-        let o = run(&p, &CancellationToken::new(), |_| {}).await.unwrap();
+        let o = run(&p, None, &CancellationToken::new(), |_| {})
+            .await
+            .unwrap();
         assert!(o.output.contains("before"), "{}", o.output);
         assert!(o.output.contains("after\nno newline"), "{}", o.output);
     }
@@ -445,7 +452,9 @@ mod tests {
     #[tokio::test]
     async fn runs_and_reports_exit_code() {
         let p = plan(&roots(), &json!({"command": "echo hello; exit 3"})).unwrap();
-        let o = run(&p, &CancellationToken::new(), |_| {}).await.unwrap();
+        let o = run(&p, None, &CancellationToken::new(), |_| {})
+            .await
+            .unwrap();
         assert!(o.output.contains("hello"));
         assert!(matches!(
             o.meta,
@@ -466,6 +475,7 @@ mod tests {
                 timeout: Duration::from_millis(300),
                 ..p
             },
+            None,
             &CancellationToken::new(),
             |_| {},
         )

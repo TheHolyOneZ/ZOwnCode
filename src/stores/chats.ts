@@ -5,6 +5,7 @@ import { createEventQueue } from "@/lib/eventQueue";
 import { errorMessage, ipc, onAgentEvents } from "@/lib/ipc";
 import { keepList } from "@/lib/keep";
 import { findModel } from "@/lib/models";
+import { fitting, modeAfter } from "@/lib/modes";
 import { inTauri } from "@/lib/platform";
 import { applyAgentEvents } from "@/lib/reduce";
 import type {
@@ -25,6 +26,7 @@ import type {
   ProviderInfo,
   RunStatus,
 } from "@/lib/types";
+import { IS_MAIN, IS_PANEL } from "@/lib/windows";
 import { useAgents } from "./agents";
 import { patiently, tellKept, useCopies } from "./copies";
 import { NEW_CHAT, NEW_MEDIA, type Queued, useDrafts } from "./drafts";
@@ -46,6 +48,7 @@ export interface Draft {
   projectIds: string[];
   ownCopy: boolean;
   media: boolean;
+  rivals?: ModelRef[];
 }
 
 interface ChatsState {
@@ -68,7 +71,9 @@ interface ChatsState {
   unseen: Record<string, "done" | "error">;
 
   hydrate: () => Promise<void>;
+  refresh: () => Promise<void>;
   selectChat: (id: string | null) => void;
+  loadMessages: (id: string) => void;
   newChat: (projectId?: string, media?: boolean) => void;
   setDraft: (patch: Partial<Draft>) => void;
   markSeen: (id: string) => void;
@@ -88,6 +93,10 @@ interface ChatsState {
   deleteChat: (id: string) => Promise<void>;
   archiveChat: (id: string) => Promise<void>;
   addProject: (path?: string) => Promise<Project | undefined>;
+  addProjects: (paths: string[]) => Promise<Project[]>;
+  touchProject: (id: string) => void;
+  putAway: (ids: string[]) => void;
+  pinProjects: (ids: string[], pinned: boolean) => void;
   removeProject: (id: string) => Promise<void>;
   deleteChats: (ids: string[]) => Promise<void>;
   archiveChats: (ids: string[]) => Promise<void>;
@@ -170,7 +179,8 @@ export const useChats = create<ChatsState>()((set, get) => ({
     void useCopies.getState().load();
     const b = await ipc.bootstrap();
     const model = pickModel(b.models, b.defaultModel ?? null);
-    const { defaultApproval: approvalMode, ownCopies: ownCopy } = useUi.getState();
+    const { defaultApproval: approvalMode, defaultMode, ownCopies: ownCopy } = useUi.getState();
+    const mode = fitting(defaultMode, findModel(b.models, model)?.providerKind);
     set({
       ready: true,
       projects: b.projects,
@@ -178,7 +188,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
       providers: b.providers,
       models: b.models,
       defaultModel: model,
-      draft: { ...get().draft, model, approvalMode, ownCopy },
+      draft: { ...get().draft, model, approvalMode, mode, ownCopy },
     });
     const unlisten = await onAgentEvents((list) => list.forEach(handleAgentEvent));
     const previous = page.__zowncodeUnlisten;
@@ -195,10 +205,31 @@ export const useChats = create<ChatsState>()((set, get) => ({
       .catch(() => {});
   },
 
+  refresh: async () => {
+    if (!inTauri || !get().ready) return;
+    const b = await ipc.bootstrap();
+    fromEvents.on = true;
+    set((s) => {
+      const known = new Map(s.chats.map((c) => [c.id, c]));
+      return {
+        projects: b.projects,
+        providers: b.providers,
+        chats: b.chats.map((c) => ({ ...c, status: known.get(c.id)?.status ?? c.status })),
+        activeChatId: b.chats.some((c) => c.id === s.activeChatId) ? s.activeChatId : null,
+      };
+    });
+    if (b.models.length !== get().models.length) get().setModels(b.models);
+    fromEvents.on = false;
+  },
+
   selectChat: (id) => {
     set({ activeChatId: id });
     if (id) get().markSeen(id);
-    if (id && inTauri && !get().messages[id]) {
+    if (id) get().loadMessages(id);
+  },
+
+  loadMessages: (id) => {
+    if (inTauri && !get().messages[id]) {
       ipc
         .getMessages(id)
         .then((list) => {
@@ -219,20 +250,30 @@ export const useChats = create<ChatsState>()((set, get) => ({
     const shown = s.chats.find((c) => c.id === s.activeChatId);
     const active = shown?.media ? undefined : shown;
     const projectIds = projectId ? [projectId] : (active?.projectIds ?? s.draft.projectIds);
+    const model = active?.model ?? s.draft.model ?? s.defaultModel;
+    const { defaultMode, ownCopies } = useUi.getState();
     set({
       activeChatId: null,
       draft: {
         ...s.draft,
         media,
-        model: active?.model ?? s.draft.model ?? s.defaultModel,
+        model,
         projectIds,
-        ownCopy: useUi.getState().ownCopies,
-        mode: s.draft.mode === "architect" || s.draft.mode === "native" ? s.draft.mode : "agent",
+        ownCopy: ownCopies,
+        rivals: undefined,
+        mode: fitting(defaultMode, findModel(s.models, model)?.providerKind),
       },
     });
   },
 
-  setDraft: (patch) => set((s) => ({ draft: { ...s.draft, ...patch } })),
+  setDraft: (patch) =>
+    set((s) => {
+      if (!patch.model || patch.mode) return { draft: { ...s.draft, ...patch } };
+      const kind = (ref: ModelRef | null) => findModel(s.models, ref)?.providerKind;
+      const usual = useUi.getState().defaultMode;
+      const mode = modeAfter(s.draft.mode, usual, kind(s.draft.model), kind(patch.model));
+      return { draft: { ...s.draft, ...patch, mode } };
+    }),
   markSeen: (id) => {
     if (!get().unseen[id]) return;
     set((s) => {
@@ -258,6 +299,13 @@ export const useChats = create<ChatsState>()((set, get) => ({
         return false;
       }
     }
+    if (!chatId && !create && !workflow && s.draft.rivals?.length) {
+      const { startCompare } = await import("./compare");
+      return startCompare(text, s.draft, {
+        images: attached?.images ?? [],
+        files: attached?.files,
+      });
+    }
     try {
       if (!chatId) {
         const { draft } = s;
@@ -276,7 +324,7 @@ export const useChats = create<ChatsState>()((set, get) => ({
             model,
             effort: draft.effort,
             approvalMode: draft.approvalMode,
-            mode: draft.mode,
+            mode: fitting(draft.mode, findModel(s.models, model)?.providerKind),
             architectConfig: draft.architectConfig,
             projectIds,
             ownCopy: apart ? text : undefined,
@@ -485,6 +533,36 @@ export const useChats = create<ChatsState>()((set, get) => ({
     }
   },
 
+  addProjects: async (paths) => {
+    if (!inTauri || paths.length === 0) return [];
+    try {
+      const added = await ipc.addProjects(paths);
+      const ids = new Set(added.map((p) => p.id));
+      set((s) => ({ projects: [...added, ...s.projects.filter((p) => !ids.has(p.id))] }));
+      return added;
+    } catch (e) {
+      toast.error(errorMessage(e));
+      return [];
+    }
+  },
+
+  touchProject: (id) => {
+    const p = get().projects.find((x) => x.id === id);
+    if (!p || !inTauri || Date.now() - (p.lastOpened ?? 0) < 60_000) return;
+    ipc
+      .touchProject(id)
+      .then((saved) => set((s) => ({ projects: s.projects.map((x) => (x.id === id ? saved : x)) })))
+      .catch(() => {});
+  },
+
+  putAway: (ids) => {
+    for (const id of ids) void get().patchProject(id, { awayAt: Date.now(), pinned: false });
+  },
+
+  pinProjects: (ids, pinned) => {
+    for (const id of ids) void get().patchProject(id, { pinned });
+  },
+
   deleteChats: async (ids) => {
     const gone = get().chats.filter((c) => ids.includes(c.id));
     if (gone.length === 0) return;
@@ -642,6 +720,8 @@ function steer(chatId: string, item: Queued) {
     .catch(() => {});
 }
 
+export const fromEvents = { on: false };
+
 function applyEvents(events: AgentEvent[]) {
   const s = useChats.getState();
   const next = applyAgentEvents(
@@ -657,6 +737,7 @@ function applyEvents(events: AgentEvent[]) {
     },
     events,
   );
+  fromEvents.on = true;
   useChats.setState({
     ...next,
     partials: next.partials ?? {},
@@ -664,10 +745,12 @@ function applyEvents(events: AgentEvent[]) {
     notices: next.notices ?? {},
     watching: next.watching ?? {},
   });
+  fromEvents.on = false;
   for (const e of events) react(e);
 }
 
-const looking = (chatId: string) =>
+export const looking = (chatId: string) =>
+  !IS_PANEL &&
   document.hasFocus() &&
   useChats.getState().activeChatId === chatId &&
   useUi.getState().view === "chat";
@@ -684,6 +767,7 @@ function settle(chatId: string, failed: boolean) {
   const s = useChats.getState();
   if (!looking(chatId))
     useChats.setState({ unseen: { ...s.unseen, [chatId]: failed ? "error" : "done" } });
+  if (!IS_MAIN) return;
   const { queue, held, hold } = useDrafts.getState();
   if (!queue[chatId]?.length || held[chatId]) return;
   const run = useWorkflows.getState().runs[chatId];
@@ -735,7 +819,7 @@ function react(e: AgentEvent) {
       if (useMedia.getState().making[e.chatId])
         useMedia.setState((s) => ({ making: { ...s.making, [e.chatId]: undefined } }));
       if (e.later) useLater.getState().set(e.chatId, e.later);
-      if (e.error && !looking(e.chatId)) {
+      if (e.error && IS_MAIN && !looking(e.chatId)) {
         const [lead, ...detail] = e.error.split("\n");
         toast.error(lead, { description: detail.join(" ").trim() || undefined });
       }

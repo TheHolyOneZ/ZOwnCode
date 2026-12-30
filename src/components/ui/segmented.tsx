@@ -17,14 +17,14 @@ export function Segmented<T extends string>({
 }: SegmentedProps<T>) {
   const id = useId();
   return (
-    <div className={cn("well inline-flex rounded-card p-0.5", className)}>
+    <div className={cn("well inline-flex shrink-0 rounded-card p-0.5", className)}>
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           onClick={() => onChange(o.value)}
           className={cn(
-            "relative h-[26px] rounded-ctl px-3 text-ui transition-colors",
+            "relative h-[26px] whitespace-nowrap rounded-ctl px-3 text-ui transition-colors",
             value === o.value ? "text-fg" : "text-fg-3 hover:text-fg-2",
           )}
         >

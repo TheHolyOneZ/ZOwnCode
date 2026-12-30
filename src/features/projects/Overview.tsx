@@ -13,7 +13,7 @@ import { ContextActions } from "@/components/ui/actions";
 import { Button } from "@/components/ui/button";
 import { LIST, ROW, SectionHead } from "@/components/ui/page";
 import { Tip } from "@/components/ui/tooltip";
-import { StatusDot } from "@/features/sidebar/Sidebar";
+import { StatusDot } from "@/features/sidebar/StatusDot";
 import { cn } from "@/lib/cn";
 import { relativeTime } from "@/lib/format";
 import { join } from "@/lib/paths";

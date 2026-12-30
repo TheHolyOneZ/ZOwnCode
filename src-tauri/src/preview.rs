@@ -13,8 +13,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{AppError, AppResult};
 
-const LIVE_JS: &str = include_str!("preview.js");
-const OWN: &str = "/__zown/";
+pub const LIVE_JS: &str = include_str!("preview.js");
+pub const OWN: &str = "/__zown/";
 const LOOK_EVERY: Duration = Duration::from_millis(300);
 const BEAT: Duration = Duration::from_secs(12);
 const HEAD_LIMIT: usize = 32 * 1024;
@@ -109,6 +109,10 @@ impl Previews {
         Ok(Opened { port, root, page })
     }
 
+    pub fn owns(&self, port: u16) -> bool {
+        held(&self.sites).contains_key(&port)
+    }
+
     pub fn close(&self, port: u16) {
         let mut sites = held(&self.sites);
         let Some(site) = sites.get(&port) else { return };
@@ -198,7 +202,7 @@ enum Found {
     Folder,
 }
 
-fn too_wide(folder: &Path) -> bool {
+pub fn too_wide(folder: &Path) -> bool {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .and_then(|h| dunce::canonicalize(h).ok());
     folder.parent().is_none() || home.is_some_and(|h| h.starts_with(folder))
@@ -300,17 +304,23 @@ fn kind_of(path: &Path) -> &'static str {
     }
 }
 
-fn with_live(page: &str) -> String {
+pub fn place_for_script(page: &str, whole: bool) -> Option<usize> {
     static HEAD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)<head(?:\s[^>]*)?>").expect("a valid pattern"));
     static HTML: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)<html(?:\s[^>]*)?>").expect("a valid pattern"));
     static DOCTYPE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^\s*<!doctype[^>]*>").expect("a valid pattern"));
-    let at = [&HEAD, &HTML, &DOCTYPE]
-        .iter()
-        .find_map(|r| r.find(page))
-        .map_or(0, |m| m.end());
+    let marks: &[&LazyLock<Regex>] = if whole {
+        &[&HEAD, &HTML, &DOCTYPE]
+    } else {
+        &[&HEAD]
+    };
+    marks.iter().find_map(|r| r.find(page)).map(|m| m.end())
+}
+
+fn with_live(page: &str) -> String {
+    let at = place_for_script(page, true).unwrap_or(0);
     format!(
         "{}<script src=\"{OWN}live.js\"></script>{}",
         &page[..at],
@@ -578,8 +588,8 @@ fn not_found(path: &str) -> String {
     let name = decoded(path).unwrap_or_else(|| path.to_string());
     let name = name.replace('&', "&amp;").replace('<', "&lt;");
     format!(
-        "<!doctype html><meta name=\"color-scheme\" content=\"light dark\"><title>Not found</title>\
-         <body style=\"font:15px system-ui;display:grid;place-content:center;height:90vh;text-align:center\">\
+        "<!doctype html><title>Not found</title>\
+         <body style=\"background:#fff;color:#333;font:15px system-ui;display:grid;place-content:center;height:90vh;text-align:center\">\
          <p>There is no <code>{name}</code> in this folder.</p>"
     )
 }

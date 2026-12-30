@@ -4,6 +4,7 @@ import { ipc } from "@/lib/ipc";
 import { inTauri } from "@/lib/platform";
 import { resetTime } from "@/lib/resets";
 import type { Chat } from "@/lib/types";
+import { IS_MAIN, keptByMain } from "@/lib/windows";
 import { useChats } from "./chats";
 
 const LOOK_EVERY = 10_000;
@@ -26,7 +27,7 @@ export const useLater = create<LaterState>()(
           return { at };
         }),
     }),
-    { name: "zowncode-later" },
+    { name: "zowncode-later", storage: keptByMain() },
   ),
 );
 
@@ -52,7 +53,7 @@ function look() {
 let started = false;
 
 export function startLater() {
-  if (started || !inTauri) return;
+  if (started || !inTauri || !IS_MAIN) return;
   started = true;
   let told = -1;
   const tell = () => {

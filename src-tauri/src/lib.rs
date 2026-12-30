@@ -14,9 +14,11 @@ mod local;
 mod lsp;
 mod mcp;
 mod media;
+mod planned;
 mod player;
 mod preview;
 mod providers;
+mod relay;
 mod secrets;
 mod shellenv;
 mod skills;
@@ -69,7 +71,11 @@ pub fn run() {
                 .level_for("zowncode_lib", log::LevelFilter::Debug)
                 .build(),
         )
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_filter(|label| label == desktop::MAIN)
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -79,10 +85,15 @@ pub fn run() {
             tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
                 window.state::<commands::attach::Dropped>().record(paths);
             }
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                if desktop::keeps_running(window.app_handle()) {
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == desktop::MAIN => {
+                if desktop::others_open(window.app_handle())
+                    || desktop::keeps_running(window.app_handle())
+                {
                     api.prevent_close();
                 }
+            }
+            tauri::WindowEvent::Destroyed if window.label() != desktop::MAIN => {
+                desktop::one_less(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Focused(true) => desktop::focused(window.app_handle()),
             _ => {}
@@ -117,6 +128,7 @@ pub fn run() {
             app.manage(state.clone());
             mcp::track::start(state.clone(), app.handle().clone());
             desktop::start(app.handle(), &state);
+            planned::start(state.clone(), app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -159,7 +171,15 @@ pub fn run() {
             commands::agents::agent_sign_out,
             commands::agents::agent_choices,
             commands::agents::choose_agent_option,
+            commands::news::work_since,
+            commands::planned::list_planned,
+            commands::planned::save_planned,
+            commands::planned::delete_planned,
+            commands::planned::run_planned,
             commands::projects::add_project,
+            commands::projects::add_projects,
+            commands::projects::touch_project,
+            commands::projects::look_for_projects,
             commands::projects::update_project,
             commands::projects::remove_projects,
             commands::projects::set_project_cover,
@@ -168,6 +188,8 @@ pub fn run() {
             commands::projects::reveal_path,
             commands::projects::project_overview,
             commands::chats::create_chat,
+            commands::chats::list_cli_chats,
+            commands::chats::bring_cli_chat,
             commands::chats::update_chat,
             commands::chats::delete_chat,
             commands::chats::archive_chat,
@@ -198,6 +220,8 @@ pub fn run() {
             commands::chats::carry_on,
             commands::preview::open_preview,
             commands::preview::close_preview,
+            commands::preview::visit_page,
+            commands::preview::running_pages,
             commands::preview::preview_typed,
             commands::chats::steer,
             commands::chats::call_back,
@@ -248,16 +272,23 @@ pub fn run() {
             commands::files::show_file,
             commands::files::find_paths,
             commands::files::search_text,
+            commands::jump::find_symbol,
             commands::files::locate_files,
             commands::changes::list_changes,
             commands::changes::file_diff,
             commands::changes::search_changes,
             commands::changes::revert_file,
+            commands::changes::undo_change,
             commands::changes::revert_all,
             commands::changes::resolve_approval,
             commands::commit::commit_state,
             commands::commit::commit_message,
             commands::commit::commit_changes,
+            commands::publish::share_state,
+            commands::publish::push_commits,
+            commands::publish::pull_of,
+            commands::publish::pull_text,
+            commands::publish::open_pull,
             commands::rewind::rewind_preview,
             commands::rewind::rewind,
             commands::changes::search_files,
@@ -276,6 +307,8 @@ pub fn run() {
             commands::memories::update_memory,
             commands::memories::delete_memory,
             commands::checks::code_checks,
+            commands::checks::safe_box,
+            commands::checks::set_safe_box,
             commands::checks::set_code_checks,
             commands::checks::allow_code_checks,
             commands::search::search_settings,
@@ -288,6 +321,11 @@ pub fn run() {
             commands::desktop::set_terminal_command,
             commands::desktop::set_folder_menu,
             commands::desktop::take_requests,
+            commands::desktop::phone_state,
+            commands::desktop::change_phone,
+            commands::desktop::new_phone_code,
+            commands::desktop::test_phone,
+            commands::desktop::phone_here,
             commands::helpers::helper_model,
             commands::helpers::set_helper_model,
             commands::limits::limit_rules,
@@ -327,6 +365,10 @@ pub fn run() {
             commands::mcp::test_mcp_server,
             commands::mcp::mcp_overview,
             commands::widgets::run_widget,
+            commands::windows::open_window,
+            commands::windows::focus_window,
+            commands::windows::close_window,
+            commands::windows::set_window_title,
             commands::mcp::mcp_access,
             commands::mcp::set_mcp_headers,
             commands::mcp::set_mcp_app_secret,

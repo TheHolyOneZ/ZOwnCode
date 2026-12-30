@@ -218,6 +218,9 @@ mod tests {
             instructions: String::new(),
             icon: None,
             cover_at: None,
+            pinned: false,
+            last_opened: 0,
+            away_at: 0,
         };
         db.insert_project(&p).unwrap();
         p.id

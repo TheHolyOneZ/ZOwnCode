@@ -19,6 +19,9 @@ const HELLO_LIMIT: Duration = Duration::from_secs(8);
 const TOOLS_LIMIT: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(200);
 const AGAIN: [u64; 5] = [3, 8, 20, 45, 90];
+const SKILLS_OF: &str = "skills-of:";
+const SKILLS_NAME: &str = "Skills";
+pub const SKILL_TOOL: &str = "use_skill";
 
 #[derive(Debug)]
 pub struct Ask {
@@ -80,10 +83,70 @@ pub fn chosen(state: &AppState, extra: &HashSet<String>) -> Vec<McpServer> {
 }
 
 pub fn for_chat(state: &AppState, chat: &Chat) -> Vec<McpServer> {
-    chosen(
+    let mut list = chosen(
         state,
         &state.db.active_tools(&chat.id, &chat.project_ids).mcp,
+    );
+    if !skills_for(state, chat).is_empty() {
+        list.push(McpServer {
+            id: format!("{SKILLS_OF}{}", chat.id),
+            name: SKILLS_NAME.into(),
+            command: String::new(),
+            env: HashMap::new(),
+            url: None,
+            client_id: None,
+            enabled: true,
+        });
+    }
+    list
+}
+
+fn skills_for(state: &AppState, chat: &Chat) -> Vec<(String, String)> {
+    let mut skills = crate::skills::for_chat(&state.db, chat);
+    if skills.is_empty() {
+        return skills;
+    }
+    let provider = &chat.model.provider_id;
+    if let Ok(row) = state.db.get_provider(provider) {
+        let paths = crate::agent::project_paths(state, chat);
+        let known = crate::skills::typed::Where::of(state, provider, paths).known_to(row.kind);
+        skills.retain(|(name, _)| !known.contains(name));
+    }
+    skills
+}
+
+pub fn has_skills(server: &str) -> bool {
+    server.starts_with(SKILLS_OF)
+}
+
+fn skill_list(skills: &[(String, String)]) -> String {
+    skills
+        .iter()
+        .map(|(name, about)| format!("- {name}: {}\n", about.trim()))
+        .collect()
+}
+
+fn skill_help(skills: &[(String, String)]) -> String {
+    format!(
+        "Skills are instructions the user has added to ZOwnCode for certain kinds of tasks. Before you start a task that one of them covers, load it with {SKILL_TOOL} and follow it. Available skills:\n{}",
+        skill_list(skills)
     )
+}
+
+fn skill_tool(skills: &[(String, String)]) -> Value {
+    let names: Vec<&str> = skills.iter().map(|(n, _)| n.as_str()).collect();
+    json!({
+        "name": SKILL_TOOL,
+        "title": "Use a skill",
+        "description": skill_help(skills),
+        "inputSchema": {
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "type": "string", "enum": names, "description": "The skill's name" } }
+        },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        "_meta": { "anthropic/alwaysLoad": true }
+    })
 }
 
 fn plain_name(name: &str) -> String {
@@ -120,6 +183,7 @@ pub fn offers(
                 n == cc::SERVER || taken(n) || names.iter().any(|x| x == n)
             });
             names.push(name.clone());
+            let gate = gate.filter(|_| !has_skills(&s.id));
             let known = p.usual.get(&s.id).filter(|_| gate.is_none()).cloned();
             let token = known.unwrap_or_else(|| {
                 let token = new_token();
@@ -174,6 +238,8 @@ pub fn warm(
     tell: impl Fn(String) + Send + 'static,
 ) {
     let state = state.clone();
+    let mut servers = servers;
+    servers.retain(|s| !has_skills(&s.id));
     tokio::spawn(async move {
         let all = servers.iter().map(|s| state.mcp.client(s));
         for (s, r) in servers
@@ -227,6 +293,18 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Line {
+    fn skills(&self) -> Option<Vec<(String, String)>> {
+        let state = &self.pass.state;
+        let chat = self.pass.server.strip_prefix(SKILLS_OF)?;
+        Some(
+            state
+                .db
+                .get_chat(chat)
+                .map(|c| skills_for(state, &c))
+                .unwrap_or_default(),
+        )
+    }
+
     fn server(&self) -> Option<McpServer> {
         saved(&self.pass.state)
             .into_iter()
@@ -234,6 +312,10 @@ impl Line {
     }
 
     async fn tools(&self) -> Option<Arc<Vec<Value>>> {
+        if let Some(skills) = self.skills() {
+            let tool = (!skills.is_empty()).then(|| skill_tool(&skills));
+            return Some(Arc::new(tool.into_iter().collect()));
+        }
         let Some(server) = self.server() else {
             return Some(Arc::default());
         };
@@ -248,7 +330,9 @@ impl Line {
 
     async fn hello(&self, id: Value, params: Value) {
         let server = self.server();
+        let skills = self.skills();
         let said = match &server {
+            _ if skills.is_some() => skills.as_deref().map(skill_help),
             Some(s) => tokio::time::timeout(HELLO_LIMIT, self.pass.state.mcp.client(s))
                 .await
                 .ok()
@@ -260,7 +344,11 @@ impl Line {
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": { "tools": { "listChanged": true } },
             "serverInfo": {
-                "name": server.map_or_else(|| "tools".into(), |s| s.name),
+                "name": match server {
+                    Some(s) => s.name,
+                    None if skills.is_some() => SKILLS_NAME.into(),
+                    None => "tools".into(),
+                },
                 "version": env!("CARGO_PKG_VERSION"),
             }
         });
@@ -317,6 +405,17 @@ impl Line {
             Value::Null => json!({}),
             a => a.clone(),
         };
+        if let Some(skills) = self.skills() {
+            let reply = match crate::tools::skill::run(&self.pass.state.db, &skills, &args) {
+                Ok(done) => answer(
+                    &id,
+                    json!({ "content": [{ "type": "text", "text": done.output }] }),
+                ),
+                Err(e) => problem(&id, &e.message),
+            };
+            let _ = self.out.send(reply);
+            return;
+        }
         let Some(server) = self.server() else {
             let _ = self
                 .out
@@ -423,7 +522,9 @@ pub async fn serve(
             what = news.recv() => {
                 use tokio::sync::broadcast::error::RecvError;
                 match what {
-                    Ok(id) if id != line.pass.server => {}
+                    Ok(id)
+                        if id != line.pass.server
+                            && !(id == super::ALL && has_skills(&line.pass.server)) => {}
                     Ok(_) | Err(RecvError::Lagged(_)) => {
                         let me = line.clone();
                         tokio::spawn(async move { me.look().await });

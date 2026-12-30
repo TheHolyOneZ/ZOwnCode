@@ -1,9 +1,9 @@
-import { ArrowUpRight, FolderGit2, FolderPlus } from "lucide-react";
+import { ArrowUpRight, FolderGit2, FolderPlus, SquareTerminal } from "lucide-react";
 import { Suspense, useMemo } from "react";
 import { toast } from "sonner";
 import { Tip } from "@/components/ui/tooltip";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
-import { StatusDot } from "@/features/sidebar/Sidebar";
+import { StatusDot } from "@/features/sidebar/StatusDot";
 import { cn } from "@/lib/cn";
 import { relativeTime } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
@@ -14,6 +14,7 @@ import { useCopies } from "@/stores/copies";
 import { NEW_CHAT, useDrafts } from "@/stores/drafts";
 import { Composer } from "../composer/Composer";
 import { LoginHint } from "../settings/FoundLogins";
+import { showTerminalChats } from "./fromTerminal";
 
 const FirstRun = lazyView(() => import("./FirstRun"), "FirstRun");
 
@@ -125,7 +126,7 @@ function Below({ attached }: { attached: string[] }) {
             : c.projectIds.length === 0,
         )
         .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, 3),
+        .slice(0, 2),
     [chats, attached],
   );
   const starts = attached.length > 0 ? WITH_PROJECT : WITHOUT_PROJECT;
@@ -150,28 +151,30 @@ function Below({ attached }: { attached: string[] }) {
           </button>
         ))}
       </section>
-      {recent.length > 0 && (
-        <section>
-          <h2 className="px-2 pb-1 text-2xs text-fg-3">Go on with</h2>
-          {recent.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => useChats.getState().selectChat(c.id)}
-              className={row}
-            >
-              <span className="min-w-0 flex-1 truncate">{c.title}</span>
-              {c.status === "running" || c.status === "waiting" || unseen[c.id] ? (
-                <StatusDot status={unseen[c.id] ?? c.status} />
-              ) : (
-                <span className="shrink-0 text-2xs text-fg-4 tabular-nums">
-                  {relativeTime(c.updatedAt)}
-                </span>
-              )}
-            </button>
-          ))}
-        </section>
-      )}
+      <section>
+        <h2 className="px-2 pb-1 text-2xs text-fg-3">Go on with</h2>
+        {recent.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => useChats.getState().selectChat(c.id)}
+            className={row}
+          >
+            <span className="min-w-0 flex-1 truncate">{c.title}</span>
+            {c.status === "running" || c.status === "waiting" || unseen[c.id] ? (
+              <StatusDot status={unseen[c.id] ?? c.status} />
+            ) : (
+              <span className="shrink-0 text-2xs text-fg-4 tabular-nums">
+                {relativeTime(c.updatedAt)}
+              </span>
+            )}
+          </button>
+        ))}
+        <button type="button" onClick={showTerminalChats} className={row}>
+          <SquareTerminal className="size-3.5 shrink-0 text-fg-4" strokeWidth={1.8} />
+          <span className="truncate">A chat from the terminal</span>
+        </button>
+      </section>
     </div>
   );
 }

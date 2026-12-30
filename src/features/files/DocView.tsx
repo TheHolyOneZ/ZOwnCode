@@ -1,5 +1,6 @@
 import { save as askWhere } from "@tauri-apps/plugin-dialog";
 import {
+  AppWindow,
   ArrowLeft,
   AtSign,
   ChevronDown,
@@ -10,9 +11,11 @@ import {
   Ellipsis,
   Eye,
   FileQuestion,
+  FileText,
   FolderOpen,
   Globe,
   Pencil,
+  Plus,
   RotateCw,
   Save,
   SquareArrowOutUpRight,
@@ -36,10 +39,13 @@ import { errorMessage, fileIpc } from "@/lib/ipc";
 import { nameOf, parentOf, shortened, within } from "@/lib/paths";
 import { modKey } from "@/lib/platform";
 import { isPage } from "@/lib/preview";
-import { type Doc, textOf, useFiles } from "@/stores/files";
+import { closeTab, type Doc, type Tabs as Open, showTab, textOf, useFiles } from "@/stores/files";
+import { openFileWindow } from "@/stores/windows";
+import { startPull } from "../panels/dragging";
 import { describe } from "./codemirror";
 import { type Caret, Editor, selectedLines } from "./Editor";
 import { FileGlyph } from "./FileGlyph";
+import { newNote } from "./notes";
 import { useHome } from "./PlacePicker";
 import { Player } from "./Player";
 import { Preview } from "./Preview";
@@ -63,16 +69,16 @@ export async function saveCopyAs(path: string) {
   }
 }
 
-function Tabs() {
-  const { docs, active, dirty } = useFiles();
-  const { activate, close } = useFiles.getState();
+function Tabs({ tabs }: { tabs: Open }) {
+  const { docs, active } = tabs;
+  const dirty = useFiles((s) => s.dirty);
   return (
     <Strip
       active={active}
       role="tablist"
       aria-label="Open files"
       className="items-stretch"
-      more={<AllOpen />}
+      more={<AllOpen tabs={tabs} />}
     >
       {docs.map((d) => {
         const on = d.path === active;
@@ -93,8 +99,15 @@ function Tabs() {
               role="tab"
               aria-selected={on}
               title={d.path}
-              onClick={() => activate(d.path)}
-              onAuxClick={(e) => e.button === 1 && close(d.path)}
+              onPointerDown={(e) =>
+                startPull(
+                  e,
+                  { label: name, icon: FileText },
+                  { out: (at) => void openFileWindow(d.path, at) },
+                )
+              }
+              onClick={() => showTab(tabs, d.path)}
+              onAuxClick={(e) => e.button === 1 && closeTab(tabs, d.path)}
               className={cn(
                 "flex h-full min-w-0 items-center gap-1.5 pr-6 pl-2.5 text-[12.5px] transition-colors",
                 on ? "text-fg" : "text-fg-3 hover:text-fg",
@@ -112,7 +125,7 @@ function Tabs() {
             <button
               type="button"
               aria-label={dirty[d.path] ? `Close ${name}, not saved` : `Close ${name}`}
-              onClick={() => close(d.path)}
+              onClick={() => closeTab(tabs, d.path)}
               className="group/x absolute right-1 grid size-[18px] place-items-center rounded-[4px] text-fg-4 hover:bg-glass-2 hover:text-fg"
             >
               {dirty[d.path] && (
@@ -136,8 +149,9 @@ function Tabs() {
   );
 }
 
-function AllOpen() {
-  const { docs, active, dirty } = useFiles();
+function AllOpen({ tabs }: { tabs: Open }) {
+  const { docs, active } = tabs;
+  const dirty = useFiles((s) => s.dirty);
   return (
     <Menu>
       <Tip label="All open files">
@@ -149,7 +163,7 @@ function AllOpen() {
       </Tip>
       <MenuContent align="end" className="max-h-[60vh] max-w-[340px] overflow-y-auto">
         {docs.map((d) => (
-          <MenuItem key={d.path} onSelect={() => useFiles.getState().activate(d.path)}>
+          <MenuItem key={d.path} onSelect={() => showTab(tabs, d.path)}>
             <FileGlyph name={nameOf(d.path)} />
             <span className={cn("truncate", d.path === active && "text-fg")}>{nameOf(d.path)}</span>
             {dirty[d.path] && <span className="size-[7px] shrink-0 rounded-full bg-amber" />}
@@ -165,6 +179,7 @@ function AllOpen() {
 
 export function DocView({
   doc,
+  tabs,
   chatId,
   touched,
   narrow,
@@ -172,6 +187,7 @@ export function DocView({
   onMention,
 }: {
   doc: Doc;
+  tabs: Open;
   chatId?: string;
   touched: boolean;
   narrow: boolean;
@@ -206,6 +222,11 @@ export function DocView({
       onSelect: () => copy(textOf(doc, useFiles.getState().drafts), "Copied"),
     },
     { label: "Copy full path", icon: Copy, onSelect: () => copy(path, "Path copied") },
+    {
+      label: "Open in its own window",
+      icon: AppWindow,
+      onSelect: () => void openFileWindow(path),
+    },
     "-",
     {
       label: "Save a copy",
@@ -250,7 +271,19 @@ export function DocView({
             </button>
           </Tip>
         )}
-        <Tabs />
+        <Tabs tabs={tabs} />
+        {!tabs.room && !back && (
+          <Tip label="New note">
+            <Button
+              size="icon-sm"
+              aria-label="New note"
+              className="my-auto"
+              onClick={() => void newNote()}
+            >
+              <Plus />
+            </Button>
+          </Tip>
+        )}
         <div className="flex shrink-0 items-center gap-0.5 pl-1">
           {dirty && !doc.newer && (
             <Tip label="Save" keys={[modKey, "S"]}>

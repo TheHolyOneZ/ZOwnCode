@@ -1,5 +1,99 @@
 # Changelog
 
+## 0.2.0 (2026-12-30)
+
+Point at your page and say what to change, let two models compete, plan tasks for the night, and answer an agent
+from your phone. Plus several windows and room for a hundred projects.
+
+### Point at it
+
+- Open your running app in the new **Page** panel, press **Point at something** and click it. Type what should
+  change, and the agent knows which part you mean, with its component and file where the page tells.
+- Pick several things with Shift. Links to `localhost` in the chat and the terminal open in the panel too.
+- Live updates of your dev server keep working, and the page keeps its logins and data.
+
+### Two models, one task
+
+- Press the button with the two columns on a new chat and choose up to four models. Each one works on the same task
+  in its own copy of the project.
+- See them side by side with their changes, time and tokens, tell all of them something at once, and keep the one you
+  like. Its changes go into your project, the others are archived.
+
+### Planned tasks
+
+- Let agents start by themselves: every night, on some weekdays, every few hours, once, or as soon as your limit
+  resets. Type `/later` in a chat, or open **Planned tasks** from the search.
+- If a limit stops one, it goes on after the reset. If the computer was off, it starts later or is skipped, as you like.
+- ZOwnCode has to be running for this. It waits in the background with its window closed.
+
+### Your phone
+
+- When an agent waits and you aren't at the computer, your phone rings, and you allow or deny right there. Short
+  questions can be answered too. Set it up under Settings > Phone.
+- It uses ntfy, a free app without an account, or your own ntfy server. It's off until you turn it on.
+- Allow only appears when the phone shows everything that would happen.
+
+### Chats and changes
+
+- **What happened** (Ctrl+H) shows in one place what your agents finished in every project, and what needs you.
+- Go on with chats from the terminal. ZOwnCode finds your Claude Code and Codex chats and opens them with everything
+  that was said and done. The original stays as it is.
+- Push your commits and open a pull request right after committing. The model can write the text. Nothing is ever
+  pushed with force.
+- Keep or undo each single change in a file, not only the whole file.
+
+### Safer Full auto
+
+- Turn on **Full auto stays in the project** in the approvals menu, and commands can only write in the project, in
+  temporary folders and in the usual caches. It works on Linux and macOS, also for Claude Code and Codex in Native
+  mode. You can add more folders under Settings > Behavior.
+
+### In the editor
+
+- Hold Ctrl and click a name to jump to where it's defined, or see where it's used. It works in every language by
+  searching, and more exactly with the language tools you have installed.
+
+### A calm sidebar
+
+- The sidebar only shows the projects you're working with. After three days without use a project steps aside
+  by itself, and it's back as soon as you open it. You choose how long, or keep all of them.
+- The order never changes while you work, so everything stays where your hand expects it. Pin what should always
+  be there.
+- **All projects** (Ctrl+O) shows every project on one page, as names instead of boxes. The more you use one, the
+  bigger it is. Start typing to find it, point at it for its last chats, or sort by name, folder or last use.
+- Select many projects at once, also by drawing a frame around them, and pin, put away or remove them together.
+- Add many folders in one go. Pick or drop a folder that holds your projects, and ZOwnCode finds them, however deep
+  they are. You choose which ones to add.
+
+### Several windows
+
+- Open a chat, a project, a file or a panel in its own window: pull it out of the app, or right-click it.
+- All windows are the same app. What you type, save, rename or change in one is there in the others, and so are
+  messages that wait for their turn.
+- A panel in its own window follows the chat in the main window, or stays with one chat. One click puts it back
+  where it was.
+- A project's window shows only that project.
+- Windows that were open are there again after a restart.
+
+### Two editors
+
+- **Editor** is what you know: any file, from anywhere, and it stays the usual one. **New note** starts an empty page
+  in ZOwnCode's own folder, for whatever you want to jot down.
+- **Project editor** only has the files you opened in this chat. Every other chat keeps its own.
+
+### Better
+
+- The microphone is now next to Send, and says **Speak** when there's room.
+- Choose the mode new chats start in under Settings > Behavior: Agent, Plan, Ask, Architect or Native. If a model can't
+  do Native, that chat starts in Agent.
+- Skills work in Native mode too. Claude Code, Codex and other agents get the skills you added to ZOwnCode, and none
+  twice that they already have.
+
+### Fixed
+
+- The moving background stuttered while you scrolled fast through a chat. Now it glides to a stop and picks up again.
+- Skills that only a kit switches on couldn't be loaded.
+
 ## 0.1.3 (2026-12-29)
 
 Build your own layout with widgets, see what you really used and what it would have cost, talk instead of

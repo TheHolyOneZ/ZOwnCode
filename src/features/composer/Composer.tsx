@@ -3,22 +3,12 @@ import {
   FileText,
   ListPlus,
   Paperclip,
-  ShieldCheck,
   Sparkles,
   Square,
   SquareSlash,
-  Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import {
-  Menu,
-  MenuContent,
-  MenuLabel,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuTrigger,
-} from "@/components/ui/menu";
 import { Meter, meterTone } from "@/components/ui/meter";
 import { Tip } from "@/components/ui/tooltip";
 import type { CreateRequest } from "@/features/media/MediaCard";
@@ -29,11 +19,11 @@ import { basename, dirname } from "@/lib/format";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { baseIn, madeIn, orderIn } from "@/lib/media";
 import { findModel } from "@/lib/models";
+import { nextMode, runsNative } from "@/lib/modes";
 import { inTauri } from "@/lib/platform";
 import { replyTo, waitingFor } from "@/lib/questions";
 import {
   type AgentInfo,
-  type ApprovalMode,
   type Chat,
   EFFORTS,
   type LimitRules,
@@ -56,7 +46,9 @@ import { useSpeech } from "@/stores/speech";
 import { useUi } from "@/stores/ui";
 import { useRun, useWorkflows } from "@/stores/workflows";
 import { RunClock } from "../chat/RunClock";
+import { ATTACH, type AttachRequest } from "../page/show";
 import { AgentOptions, useAgentChoices } from "./AgentOptions";
+import { ApprovalMenu } from "./ApprovalMenu";
 import { type Attached, AttachmentStrip, DropHint, useAttachments } from "./attachments";
 import { ChatSkills } from "./ChatSkills";
 import { ContextControl } from "./ContextControl";
@@ -75,9 +67,10 @@ import {
   slashAt,
   useFileSearch,
 } from "./Mentions";
-import { MODE_PLACEHOLDER, ModeControl, nextMode, runsNative } from "./ModeControl";
+import { MODE_PLACEHOLDER, ModeControl } from "./ModeControl";
 import { ModelPicker } from "./ModelPicker";
 import { Queue } from "./Queue";
+import { RivalButton, RivalStrip } from "./Rivals";
 import { VoiceBar, VoiceButton, VoiceSetup } from "./Voice";
 import { WatchBar } from "./WatchBar";
 import { WorkflowPicker } from "./WorkflowPicker";
@@ -138,6 +131,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
   const setText = useCallback((value: string) => useDrafts.getState().setText(key, value), [key]);
   const [sending, setSending] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const addRef = useRef<(files: Attached[]) => void>(() => {});
   const beginRef = useRef<(kind: MediaKind, from?: Attached) => unknown>(() => {});
 
   const modelRef = chat?.model ?? draft.model;
@@ -266,6 +260,14 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
         el?.setSelectionRange(next.length, next.length);
       });
     };
+    const onAttach = (e: Event) => {
+      const { text: said, files } = (e as CustomEvent<AttachRequest>).detail;
+      addRef.current(
+        files.map((f) => ({ kind: "file", ...f, size: f.content.length, truncated: false })),
+      );
+      if (said) onInsert(new CustomEvent("zown:insert", { detail: said }));
+      else ta.current?.focus();
+    };
     const onCreate = (e: Event) => {
       const { kind, from } = (e as CustomEvent<CreateRequest>).detail;
       void beginRef.current(kind, from);
@@ -273,10 +275,12 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
     window.addEventListener("zown:create", onCreate);
     window.addEventListener("zown:mention", onMention);
     window.addEventListener("zown:insert", onInsert);
+    window.addEventListener(ATTACH, onAttach);
     return () => {
       window.removeEventListener("zown:create", onCreate);
       window.removeEventListener("zown:mention", onMention);
       window.removeEventListener("zown:insert", onInsert);
+      window.removeEventListener(ATTACH, onAttach);
     };
   }, [setText]);
 
@@ -458,6 +462,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
     requestAnimationFrame(() => ta.current?.focus());
   };
   beginRef.current = begin;
+  addRef.current = (files) => attach.restore([...attach.items, ...files]);
 
   const editQueued = (id?: string) => {
     if (!chat) return;
@@ -659,6 +664,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 : "min-h-[44px] placeholder-shown:overflow-hidden placeholder-shown:text-ellipsis placeholder-shown:whitespace-nowrap",
             )}
           />
+          {!chat && !making && !workflow && <RivalStrip />}
           <div className="flex items-center gap-0.5 px-1.5 pt-1 pb-1.5">
             <Tip label="Attach files or images" side="top">
               <button
@@ -670,7 +676,6 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 <Paperclip className="size-4" strokeWidth={1.8} />
               </button>
             </Tip>
-            <VoiceButton id={key} onToggle={speak} />
             {studio ? <HelperMenu /> : <CreateMenu onPick={(kind) => void begin(kind)} />}
             {making ? null : modelRef ? (
               <ModelPicker
@@ -686,6 +691,7 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 Connect a model
               </button>
             )}
+            {!chat && !making && !workflow && modelRef && <RivalButton />}
             {!making && model?.caps.thinking && (
               <EffortControl
                 value={effort}
@@ -727,6 +733,11 @@ export function Composer({ chat, variant = "dock", top }: ComposerProps) {
                 className="mx-1.5 hidden shrink-0 text-ui text-fg-2 @[620px]:inline"
               />
             )}
+            <VoiceButton
+              id={key}
+              invites={!running && !text.trim() && attach.items.length === 0}
+              onToggle={speak}
+            />
             {running && chat && (
               <Tip label="Stop" keys={["Esc"]} side="top">
                 <button
@@ -796,66 +807,6 @@ function orderHint(order: MediaRequest, fromPicture: boolean, follows: boolean):
       ? "Describe how the image should move"
       : "Describe what happens in the video";
   return fromPicture ? "Say what should change in the image" : "Describe the image";
-}
-
-const APPROVAL: Record<ApprovalMode, { label: string; hint: string; icon: typeof ShieldCheck }> = {
-  ask: { label: "Ask first", hint: "Approve every file change and command", icon: ShieldCheck },
-  auto_edit: {
-    label: "Auto-edit",
-    hint: "Edit files freely, ask before commands",
-    icon: ShieldCheck,
-  },
-  full_auto: { label: "Full auto", hint: "Run everything without asking", icon: Zap },
-};
-
-function ApprovalMenu({
-  value,
-  unasked,
-  onChange,
-}: {
-  value: ApprovalMode;
-  unasked?: string;
-  onChange: (m: ApprovalMode) => void;
-}) {
-  const cur = APPROVAL[value];
-  const Icon = cur.icon;
-  return (
-    <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Approvals: ${cur.label}`}
-          title={cur.hint}
-          className={cn(
-            "flex h-7 shrink-0 items-center gap-1.5 rounded-ctl px-2 text-ui whitespace-nowrap transition-colors hover:bg-glass-2 hover:text-fg data-[state=open]:bg-glass-2",
-            value === "full_auto" ? "text-amber" : "text-fg-3",
-          )}
-        >
-          <Icon className="size-3.5 shrink-0" strokeWidth={1.8} />
-          <span className="hidden @[520px]:inline">{cur.label}</span>
-        </button>
-      </MenuTrigger>
-      <MenuContent side="top" className="w-[270px]">
-        <MenuLabel>Approvals for this chat</MenuLabel>
-        <MenuRadioGroup value={value} onValueChange={(v) => onChange(v as ApprovalMode)}>
-          {(Object.keys(APPROVAL) as ApprovalMode[]).map((k) => (
-            <MenuRadioItem key={k} value={k} className="h-auto items-start py-2">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-fg">{APPROVAL[k].label}</span>
-                <span className="text-2xs text-fg-3">{APPROVAL[k].hint}</span>
-              </div>
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-        {unasked && (
-          <p className="mx-1 mt-1 border-t border-line px-1 pt-2 pb-1 text-2xs leading-relaxed text-amber">
-            {unasked} has acted without asking. It decides itself when to ask, so check its own
-            settings.
-          </p>
-        )}
-      </MenuContent>
-    </Menu>
-  );
 }
 
 function LimitNotice({ current, onPick }: { current: ModelRef; onPick: (m: ModelRef) => void }) {

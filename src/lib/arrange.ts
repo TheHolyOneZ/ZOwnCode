@@ -1,5 +1,14 @@
 export type ChatLayout = "focused" | "wide" | "cockpit";
-export type PanelKind = "changes" | "terminal" | "files" | "editor" | "plan" | "limits" | "run";
+export type PanelKind =
+  | "changes"
+  | "terminal"
+  | "files"
+  | "editor"
+  | "plan"
+  | "limits"
+  | "run"
+  | "project-editor"
+  | "page";
 export type WidgetKind = "tools" | "cost" | "drain" | "time" | "accounts" | "chats" | "clock";
 export type OwnId = `own:${string}`;
 export type PanelId = PanelKind | WidgetKind | OwnId;
@@ -34,6 +43,8 @@ export const PANELS: PanelKind[] = [
   "plan",
   "limits",
   "run",
+  "project-editor",
+  "page",
 ];
 export const WIDGETS: WidgetKind[] = [
   "tools",
@@ -352,7 +363,7 @@ export const mirrored = (a: Arrangement): Arrangement => ({
   right: a.left,
 });
 
-const readsWide = new Set<PanelId>(["terminal", "editor"]);
+const readsWide = new Set<PanelId>(["terminal", "editor", "project-editor", "page"]);
 
 export const isWide = (d: Dock, wantsMore: ReadonlySet<PanelId>): boolean =>
   d.groups.some((g) => readsWide.has(g.active) || wantsMore.has(g.active));

@@ -7,6 +7,7 @@ import type { RunStatus } from "@/lib/types";
 import { useActiveChat, useChats } from "@/stores/chats";
 import { focusComposer } from "@/stores/desktop";
 import { useRun } from "@/stores/workflows";
+import { Beside } from "../compare/Beside";
 import { Composer } from "../composer/Composer";
 import { StudioHome } from "../media/StudioHome";
 import { EmptyState } from "./EmptyState";
@@ -214,7 +215,7 @@ export function ChatView() {
         )}
       </div>
       <div className="flex shrink-0 justify-center px-[26px] pb-4">
-        <Composer chat={chat} top={run && <WorkflowBar run={run} />} />
+        <Composer chat={chat} top={run ? <WorkflowBar run={run} /> : <Beside chatId={chat.id} />} />
       </div>
     </div>
   );

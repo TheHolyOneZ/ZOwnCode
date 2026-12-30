@@ -3,6 +3,7 @@ use ts_rs::TS;
 
 use super::St;
 use crate::error::AppResult;
+use crate::tools::safebox::{self, SafeBoxSettings};
 
 pub const SETTING: &str = "check_code";
 pub const DECLINED: &str = "check_code_declined";
@@ -60,4 +61,25 @@ pub fn allow_code_checks(state: St<'_>, project_id: String, allow: bool) -> AppR
         declined.push(project.id);
     }
     state.db.set_setting(DECLINED, &declined)
+}
+
+#[derive(Debug, Clone, serde::Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SafeBoxState {
+    pub possible: bool,
+    pub settings: SafeBoxSettings,
+}
+
+#[tauri::command(async)]
+pub fn safe_box(state: St<'_>) -> SafeBoxState {
+    SafeBoxState {
+        possible: safebox::supported(),
+        settings: safebox::settings(&state.db),
+    }
+}
+
+#[tauri::command(async)]
+pub fn set_safe_box(state: St<'_>, settings: SafeBoxSettings) -> AppResult<()> {
+    safebox::save(&state.db, &settings)
 }

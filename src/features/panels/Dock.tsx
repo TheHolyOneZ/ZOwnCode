@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   ArrowDown,
   ArrowDownToLine,
   ArrowLeft,
@@ -41,8 +42,9 @@ import {
   WIDGETS,
 } from "@/lib/arrange";
 import { cn } from "@/lib/cn";
-import { modKey } from "@/lib/platform";
+import { inTauri, modKey } from "@/lib/platform";
 import { arrangementOf, useArrangement, useUi, usualSize, wantsMore } from "@/stores/ui";
+import { eject } from "@/stores/windows";
 import { editWidget } from "../widgets/editing";
 import { startDrag, useDragging } from "./dragging";
 import { useMeta } from "./meta";
@@ -185,6 +187,11 @@ function menuFor(a: Arrangement, id: PanelId): Actions {
     "-",
     isOwn(id) && { label: "Edit this widget", icon: Pencil, onSelect: () => editWidget(id) },
     { label: "Make it big", icon: Maximize2, onSelect: () => setBigPanel(id) },
+    inTauri && {
+      label: "Open in its own window",
+      icon: AppWindow,
+      onSelect: () => void eject(id),
+    },
     { label: "Close", icon: EyeOff, onSelect: () => arrange((x) => removed(x, id)) },
   ];
 }
@@ -221,7 +228,7 @@ function Head({
   const titleOf = (id: PanelId) => {
     const at = PANELS.indexOf(id as PanelKind);
     const keys = at < 0 ? "" : ` (${modKey}+${at + 1})`;
-    return `${meta(id).label}${keys}. Drag it to another place.`;
+    return `${meta(id).label}${keys}. Drag it to another place, or out of the window.`;
   };
   const walk = (e: React.KeyboardEvent) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];

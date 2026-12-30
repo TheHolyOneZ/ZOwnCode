@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use regex::Regex;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
@@ -13,6 +14,7 @@ use tokio::sync::{Notify, watch};
 use ts_rs::TS;
 
 use crate::error::{AppError, AppResult};
+use crate::tools::safebox::SafeBox;
 use crate::tools::shell;
 use crate::util::now_ms;
 
@@ -151,6 +153,7 @@ pub struct Start {
     pub cwd: PathBuf,
     pub by_agent: bool,
     pub shell: Option<String>,
+    pub inside: Option<Arc<SafeBox>>,
     pub cols: u16,
     pub rows: u16,
 }
@@ -278,6 +281,10 @@ impl Terminal {
             Some(c) => shell::shell_line(c),
             None => user_shell(s.shell.as_deref()),
         };
+        let (program, args) = match &s.inside {
+            Some(b) => b.line(program, args),
+            None => (program, args),
+        };
         let mut cmd = CommandBuilder::new(&program);
         cmd.args(&args);
         cmd.cwd(&s.cwd);
@@ -295,8 +302,12 @@ impl Terminal {
             cmd.env("PAGER", "cat");
             cmd.env("GIT_PAGER", "cat");
         }
-        let mut child = pair.slave.spawn_command(cmd).map_err(failed)?;
-        drop(pair.slave);
+        let slave = pair.slave;
+        let mut child = match &s.inside {
+            Some(b) => b.within(move || slave.spawn_command(cmd))?,
+            None => slave.spawn_command(cmd),
+        }
+        .map_err(failed)?;
         let mut reader = pair.master.try_clone_reader().map_err(failed)?;
         let mut writer = pair.master.take_writer().map_err(failed)?;
         let (input, typed) = std::sync::mpsc::channel::<Vec<u8>>();
@@ -702,6 +713,30 @@ impl Terminals {
         }
     }
 
+    pub fn ports_shown(&self) -> Vec<u16> {
+        static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})")
+                .expect("a valid pattern")
+        });
+        let running: Vec<Arc<Terminal>> = held(&self.all)
+            .iter()
+            .filter(|t| t.exit().is_none())
+            .cloned()
+            .collect();
+        let mut ports = Vec::new();
+        for t in running.iter().rev() {
+            let (_, bytes, _) = held(&t.ring).from(0, usize::MAX);
+            for found in ADDRESS.captures_iter(&plain(&bytes)) {
+                if let Ok(port) = found[1].parse::<u16>()
+                    && !ports.contains(&port)
+                {
+                    ports.push(port);
+                }
+            }
+        }
+        ports
+    }
+
     pub fn resize(&self, id: &str, cols: u16, rows: u16) {
         if let Ok(t) = self.get(id) {
             t.resize(cols, rows);
@@ -827,6 +862,7 @@ mod tests {
                 cwd: std::env::temp_dir(),
                 by_agent: true,
                 shell: None,
+                inside: None,
                 cols: 80,
                 rows: 24,
             },
@@ -843,6 +879,7 @@ mod tests {
             cwd: std::env::temp_dir(),
             by_agent: false,
             shell: Some("/bin/sh".into()),
+            inside: None,
             cols: 80,
             rows: 24,
         };

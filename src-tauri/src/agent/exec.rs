@@ -11,6 +11,7 @@ use super::{
 use crate::domain::{RunStatus, ToolCall, ToolStatus};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::events::{AgentEvent, emit};
+use crate::tools::safebox::{self, SafeBox};
 use crate::tools::{self, Gate, Outcome, Prepared, fs::WritePlan};
 
 const PARALLEL: usize = 8;
@@ -119,12 +120,13 @@ pub(super) async fn direct(ctx: &RunCtx<'_>, call: &ToolCall) -> AppResult<Outco
     let projects = ctx.projects.clone();
     let chat = ctx.chat.clone();
     let owned = call.clone();
+    let skills = ctx.skills.clone();
     let result = tokio::task::spawn_blocking(move || {
         let (name, input) = (owned.name.as_str(), &owned.input);
         if tools::memory::is_memory_tool(name) {
             tools::memory::run(&state.db, &chat.id, &projects, name, input)
         } else if name == "skill" {
-            tools::skill::run(&state.db, input)
+            tools::skill::run(&state.db, &skills, input)
         } else if tools::chats::is_chat_tool(name) {
             tools::chats::run(&state.db, &chat, name, input)
         } else {
@@ -379,7 +381,8 @@ async fn execute_one(
             let app = ctx.app.clone();
             let shots = undo::before(ctx.state, &ctx.roots.write, &plan.command).await;
             let apart = tools::outside::before(&plan.command, &plan.cwd, &ctx.roots.write).await;
-            let mut res = tools::shell::run(&plan, ctx.cancel, move |text| {
+            let inside = safebox::for_chat(ctx.state, ctx.chat);
+            let mut res = tools::shell::run(&plan, inside.as_deref(), ctx.cancel, move |text| {
                 emit(
                     &app,
                     AgentEvent::ToolOutputDelta {
@@ -409,6 +412,12 @@ async fn execute_one(
                 undo::put_in(&mut o.meta, changed.len(), diffs);
             }
             let apart = tools::outside::after(apart).await;
+            if inside.is_some()
+                && let Ok(o) = &mut res
+                && let Some(why) = SafeBox::explain(&o.output)
+            {
+                o.output.push_str(why);
+            }
             if let Ok(o) = &mut res {
                 undo::put_in(&mut o.meta, apart.len(), undo::outside_diffs(&apart));
             }

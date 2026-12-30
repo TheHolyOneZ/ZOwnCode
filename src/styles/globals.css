@@ -847,6 +847,15 @@ button {
   padding: 0 8px 0 10px;
   opacity: 0.7;
 }
+.cm-jump {
+  color: var(--iris) !important;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.cm-jump * {
+  color: inherit !important;
+}
 .cm-editor .cm-activeLineGutter {
   background: none;
   color: var(--fg-2);

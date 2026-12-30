@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { slowStorage } from "@/lib/slowStorage";
 import type { FileInput, ImageInput, MediaBase, MediaRequest } from "@/lib/types";
+import { IS_MAIN, onlyMainSaves } from "@/lib/windows";
 
 export interface Queued {
   id: string;
@@ -13,7 +14,7 @@ export interface Queued {
   late?: boolean;
 }
 
-interface DraftsState {
+export interface DraftsState {
   text: Record<string, string>;
   queue: Record<string, Queued[]>;
   held: Record<string, boolean>;
@@ -24,6 +25,7 @@ interface DraftsState {
   take: (chatId: string, id?: string) => Queued | undefined;
   first: (chatId: string, id: string) => void;
   hold: (chatId: string, on: boolean) => void;
+  replace: (queue: Record<string, Queued[]>, held: string[]) => void;
   forget: (chatIds: string[]) => void;
 }
 
@@ -84,6 +86,21 @@ export const useDrafts = create<DraftsState>()(
         set((s) => ({
           held: on && s.queue[chatId] ? { ...s.held, [chatId]: true } : without(s.held, [chatId]),
         })),
+      replace: (queue, held) =>
+        set((s) => {
+          const ids = Object.keys(queue);
+          const full = ids.filter((id) => queue[id].length > 0);
+          return {
+            queue: {
+              ...without(s.queue, ids),
+              ...Object.fromEntries(full.map((id) => [id, queue[id]])),
+            },
+            held: {
+              ...without(s.held, ids),
+              ...Object.fromEntries(full.filter((id) => held.includes(id)).map((id) => [id, true])),
+            },
+          };
+        }),
       forget: (chatIds) =>
         set((s) => ({
           text: without(s.text, chatIds),
@@ -94,7 +111,12 @@ export const useDrafts = create<DraftsState>()(
     {
       name: "zowncode.drafts",
       version: 1,
-      storage: createJSONStorage(() => slowStorage(() => window.localStorage)),
+      storage: createJSONStorage(() => onlyMainSaves(() => slowStorage(() => window.localStorage))),
+      merge: (saved, now) => ({
+        ...now,
+        ...(saved as Partial<DraftsState>),
+        ...(!IS_MAIN && { queue: {}, held: {} }),
+      }),
       partialize: (s) => {
         const queue: Record<string, Queued[]> = {};
         for (const [id, list] of Object.entries(s.queue)) {

@@ -1,7 +1,10 @@
+import { type PointedAt, readPointed } from "./pointed";
+
 export type PageMessage =
   | { kind: "start" }
   | { kind: "at"; path: string }
   | { kind: "open"; url: string }
+  | { kind: "picked"; items: PointedAt[]; more: boolean }
   | { kind: "log"; level: "log" | "warn" | "error"; text: string };
 
 export const isPage = (name: string) => /\.html?$/i.test(name);
@@ -17,6 +20,12 @@ export function readMessage(data: unknown): PageMessage | null {
     return { kind: "at", path: m.path.slice(0, 2000) };
   if (m.kind === "open" && isText(m.url) && /^https?:\/\/[^/]/i.test(m.url) && URL.canParse(m.url))
     return { kind: "open", url: m.url };
+  if (m.kind === "picked" && Array.isArray(m.items))
+    return {
+      kind: "picked",
+      items: m.items.slice(0, 8).flatMap((x) => readPointed(x) ?? []),
+      more: m.more === true,
+    };
   if (m.kind === "log" && isText(m.text)) {
     const level = m.level === "error" || m.level === "warn" ? m.level : "log";
     return { kind: "log", level, text: m.text.slice(0, 4000) };

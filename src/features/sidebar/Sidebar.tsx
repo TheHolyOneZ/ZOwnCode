@@ -5,15 +5,19 @@ import {
   ChartNoAxesColumn,
   Check,
   ChevronRight,
+  Folder,
   FolderMinus,
   FolderPlus,
   HardDriveDownload,
   ImageIcon,
   ImagePlus,
+  LayoutDashboard,
   ListChecks,
   Loader2,
+  MessageSquare,
   MessageSquareDashed,
   MoreHorizontal,
+  Newspaper,
   Plus,
   Settings,
   Sparkles,
@@ -28,15 +32,21 @@ import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu";
 import { Meter, meterTone } from "@/components/ui/meter";
 import { Tip } from "@/components/ui/tooltip";
 import { RunClock } from "@/features/chat/RunClock";
+import { useCarry } from "@/features/files/carry";
+import { startPull, useDragging } from "@/features/panels/dragging";
 import { chatActions, projectActions } from "@/features/projects/actions";
+import { addFolders, useAdding } from "@/features/projects/adding";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { useDesk } from "@/features/projects/useDesk";
 import { useMinute } from "@/hooks/useMinute";
 import { cn } from "@/lib/cn";
 import { compactNumber, formatMoney, groupByDate, relativeTime } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
+import { fromNow } from "@/lib/planned";
 import { modKey } from "@/lib/platform";
-import type { Chat, Project, RunStatus } from "@/lib/types";
+import type { Chat, Project } from "@/lib/types";
 import { leftLine, percentLeft } from "@/lib/usage";
+import { SCOPE } from "@/lib/windows";
 import { hours } from "@/lib/worktime";
 import { useChats } from "@/stores/chats";
 import { useLocal } from "@/stores/local";
@@ -44,6 +54,7 @@ import { openStudio } from "@/stores/media";
 import { useSuggestedCount } from "@/stores/memories";
 import { useOllama } from "@/stores/ollama";
 import { planName, tightest, usageBlocked, usePlan } from "@/stores/plan";
+import { usePlanned } from "@/stores/planned";
 import { useSelection } from "@/stores/selection";
 import {
   MAX_SIDEBAR,
@@ -54,6 +65,8 @@ import {
   useUi,
 } from "@/stores/ui";
 import { useToday } from "@/stores/usage";
+import { openChat, openProjectWindow } from "@/stores/windows";
+import { StatusDot } from "./StatusDot";
 
 export const Sidebar = memo(function Sidebar() {
   const collapsed = useSidebarCollapsed();
@@ -113,14 +126,28 @@ function walkRows(e: React.KeyboardEvent<HTMLElement>) {
   next.focus();
 }
 
-const SHOWN = 8;
+const SHOWN = 4;
+const LOOSE = 5;
+const toggleWall = () => {
+  const { view, setView } = useUi.getState();
+  setView(view === "projects" ? "chat" : "projects");
+};
+
 const isLive = (c: Chat) => c.status === "running" || c.status === "waiting";
 
+function few(list: Chat[], active: string | null, unseen: Record<string, unknown>): Chat[] {
+  if (list.length <= SHOWN) return list;
+  const must = list.filter((c, i) => i >= SHOWN && (c.id === active || isLive(c) || unseen[c.id]));
+  return [...list.slice(0, SHOWN), ...must];
+}
+
 function Expanded() {
-  const projects = useChats((s) => s.projects);
   const chats = useChats((s) => s.chats);
+  const unseen = useChats((s) => s.unseen);
   const activeChatId = useChats((s) => s.activeChatId);
-  const { selectChat, newChat, addProject } = useChats.getState();
+  const { selectChat, newChat } = useChats.getState();
+  const { desk, all } = useDesk();
+  const adding = useAdding((s) => s.busy);
   const setView = useUi((s) => s.setView);
   const startChat = useCallback(
     (projectId?: string) => {
@@ -136,6 +163,7 @@ function Expanded() {
     const loose: Chat[] = [];
     const studio: Chat[] = [];
     for (const c of chats) {
+      if (SCOPE && c.projectIds[0] !== SCOPE) continue;
       if (c.pinned) pinned.push(c);
       else if (c.media) studio.push(c);
       else if (c.projectIds.length === 0) loose.push(c);
@@ -149,6 +177,7 @@ function Expanded() {
     studio.sort((a, b) => b.updatedAt - a.updatedAt);
     return { pinned, studio, groups: groupByDate(loose), byProject };
   }, [chats]);
+  const wall = useUi((s) => s.view === "projects");
   const selecting = useSelection((s) => s.on);
   const startSelecting = useSelection((s) => s.start);
   const stopSelecting = useSelection((s) => s.stop);
@@ -167,15 +196,15 @@ function Expanded() {
     const order = [
       ...pinned,
       ...(full.has(STUDIO) ? studio : studio.slice(0, FEW)),
-      ...projects.flatMap((p) => {
+      ...desk.flatMap((p) => {
         if (expanded[p.id] === false) return [];
         const list = byProject.get(p.id) ?? [];
-        return full.has(p.id) ? list : list.slice(0, SHOWN);
+        return full.has(p.id) ? list : few(list, activeChatId, unseen);
       }),
-      ...groups.flatMap(([, items]) => items),
+      ...groups.flatMap(([label, items]) => (full.has(label) ? items : items.slice(0, LOOSE))),
     ];
     useSelection.getState().setOrder(order.map((c) => c.id));
-  }, [pinned, studio, projects, expanded, byProject, groups, full]);
+  }, [pinned, studio, desk, expanded, byProject, groups, full, activeChatId, unseen]);
   useEffect(() => {
     if (!selecting) return;
     const onKey = (e: KeyboardEvent) => {
@@ -188,7 +217,7 @@ function Expanded() {
   return (
     <div className="flex min-h-0 flex-1 flex-col" style={{ width: "var(--sidebar-w)" }}>
       <div className="px-1.5 pb-1.5">
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-[auto_1fr_auto] gap-1">
           <Tip label="Talk to a model or let it work on your files" keys={[modKey, "N"]}>
             <button type="button" onClick={() => startChat()} className={startBtn}>
               <Plus className="size-4 text-iris" strokeWidth={2.2} />
@@ -197,13 +226,24 @@ function Expanded() {
           </Tip>
           <Tip label="Make images and videos" keys={[modKey, "Shift", "N"]}>
             <button type="button" onClick={() => void openStudio()} className={startBtn}>
-              <ImagePlus className="size-4 text-iris" strokeWidth={1.9} />
-              Image / video
+              <ImagePlus className="size-4 shrink-0 text-iris" strokeWidth={1.9} />
+              <span className="truncate">Image / video</span>
+            </button>
+          </Tip>
+          <Tip label="All projects" keys={[modKey, "O"]}>
+            <button
+              type="button"
+              aria-label="All projects"
+              aria-pressed={wall}
+              onClick={toggleWall}
+              className={cn(startBtn, "w-7 justify-center px-0", wall && "text-iris")}
+            >
+              <LayoutDashboard className="size-4" strokeWidth={1.8} />
             </button>
           </Tip>
         </div>
       </div>
-      {selecting && <SelectBar />}
+      {selecting && !wall && <SelectBar />}
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         <ActiveNow onSelect={selectChat} />
@@ -234,6 +274,7 @@ function Expanded() {
 
         <Section
           label="Projects"
+          dropsProjects
           action={
             <span className="flex">
               <Tip label={selecting ? "Done selecting" : "Select chats and projects"}>
@@ -248,31 +289,32 @@ function Expanded() {
                   <ListChecks />
                 </Button>
               </Tip>
-              <Tip label="Add project folder">
+              <Tip label="Add one or many folders">
                 <Button
                   size="icon-sm"
                   variant="subtle"
-                  aria-label="Add project"
-                  onClick={() => addProject()}
+                  aria-label="Add projects"
+                  disabled={adding}
+                  onClick={() => void addFolders()}
                 >
-                  <FolderPlus />
+                  {adding ? <Loader2 className="animate-spin" /> : <FolderPlus />}
                 </Button>
               </Tip>
             </span>
           }
         >
-          {projects.length === 0 && (
+          {all === 0 && (
             <button
               type="button"
               data-row
-              onClick={() => addProject()}
+              onClick={() => void addFolders()}
               className="flex h-[30px] w-full items-center gap-2 rounded-ctl px-2 text-ui text-fg-3 transition-colors hover:bg-glass hover:text-fg-2"
             >
               <FolderPlus className="size-4" strokeWidth={1.7} />
-              Add a project folder
+              Add your projects
             </button>
           )}
-          {projects.map((p) => (
+          {desk.map((p) => (
             <ProjectFolder
               key={p.id}
               project={p}
@@ -284,13 +326,34 @@ function Expanded() {
               onNewChat={startChat}
             />
           ))}
+          {all > desk.length && (
+            <button
+              type="button"
+              data-row
+              onClick={() => setView("projects")}
+              className="flex h-[30px] w-full items-center gap-2 rounded-ctl px-2 text-left text-ui text-fg-4 transition-colors hover:bg-glass hover:text-fg-2"
+            >
+              <LayoutDashboard className="size-4 shrink-0" strokeWidth={1.6} />
+              {desk.length === 0 ? `All ${all} projects` : `${all - desk.length} more projects`}
+            </button>
+          )}
         </Section>
 
         {groups.map(([label, items]) => (
           <Section key={label} label={label}>
-            {items.map((c) => (
+            {(full.has(label) ? items : items.slice(0, LOOSE)).map((c) => (
               <ChatRow key={c.id} chat={c} active={c.id === activeChatId} onSelect={selectChat} />
             ))}
+            {items.length > LOOSE && (
+              <button
+                type="button"
+                data-row
+                onClick={() => showAll(label)}
+                className="flex h-[26px] items-center rounded-ctl px-2 text-2xs text-fg-4 transition-colors hover:text-fg-2"
+              >
+                {full.has(label) ? "Show fewer" : `Show ${items.length - LOOSE} more`}
+              </button>
+            )}
           </Section>
         ))}
       </nav>
@@ -318,6 +381,7 @@ function ActiveNow({ onSelect }: { onSelect: (id: string) => void }) {
     () =>
       chats
         .flatMap((c) => {
+          if (SCOPE && c.projectIds[0] !== SCOPE) return [];
           const state = isLive(c) ? c.status : unseen[c.id];
           return state ? [{ chat: c, state }] : [];
         })
@@ -362,14 +426,23 @@ function ActiveNow({ onSelect }: { onSelect: (id: string) => void }) {
 function Section({
   label,
   action,
+  dropsProjects,
   children,
 }: {
   label: string;
   action?: React.ReactNode;
+  dropsProjects?: boolean;
   children: React.ReactNode;
 }) {
+  const over = useCarry((s) => !!dropsProjects && s.over?.kind === "projects");
   return (
-    <section className="mt-3 first:mt-1">
+    <section
+      data-drop-projects={dropsProjects || undefined}
+      className={cn(
+        "mt-3 rounded-ctl first:mt-1",
+        over && "bg-iris/8 shadow-[inset_0_0_0_1px_var(--iris)]",
+      )}
+    >
       <div className="flex h-6 items-center justify-between pl-2">
         <h3 className="text-2xs text-fg-3">{label}</h3>
         {action}
@@ -407,10 +480,15 @@ const ProjectFolder = memo(function ProjectFolder({
   const live = sorted.find(isLive);
   const selecting = useSelection((s) => s.on);
   const picked = useSelection((s) => s.projects.includes(project.id));
-  const shown = full ? sorted : sorted.slice(0, SHOWN);
+  const unseen = useChats((s) => s.unseen);
+  const shown = full ? sorted : few(sorted, activeChatId, unseen);
 
+  const over = useDragging((s) => s.pulled?.over === project.id);
   return (
-    <div>
+    <div
+      data-onto-project={project.id}
+      className={cn("rounded-ctl", over && "bg-iris/10 shadow-[inset_0_0_0_1px_var(--iris)]")}
+    >
       <ContextActions actions={() => projectActions(project)}>
         <div
           className={cn(
@@ -430,6 +508,14 @@ const ProjectFolder = memo(function ProjectFolder({
               openProject(project.id);
               if (!open) toggle(project.id);
             }}
+            onPointerDown={(e) =>
+              startPull(
+                e,
+                { label: project.name, icon: Folder },
+                { out: (at) => void openProjectWindow(project.id, at) },
+              )
+            }
+            onAuxClick={(e) => e.button === 1 && useChats.getState().putAway([project.id])}
             data-row
             title={project.path}
             aria-label={`Open ${project.name}`}
@@ -493,9 +579,8 @@ const ProjectFolder = memo(function ProjectFolder({
           </div>
         </div>
       </ContextActions>
-      {open && (
+      {open && sorted.length > 0 && (
         <div className="flex flex-col gap-px py-px">
-          {sorted.length === 0 && <p className="py-1.5 pl-8 text-2xs text-fg-4">No chats yet</p>}
           {shown.map((c) => (
             <ChatRow
               key={c.id}
@@ -505,14 +590,14 @@ const ProjectFolder = memo(function ProjectFolder({
               compact
             />
           ))}
-          {sorted.length > SHOWN && (
+          {sorted.length > (full ? SHOWN : shown.length) && (
             <button
               type="button"
               data-row
               onClick={() => onShowAll(project.id)}
               className="flex h-7 items-center rounded-ctl pl-8 text-2xs text-fg-4 transition-colors hover:text-fg-2"
             >
-              {full ? "Show fewer" : `Show ${sorted.length - SHOWN} more`}
+              {full ? "Show fewer" : `Show ${sorted.length - shown.length} more`}
             </button>
           )}
         </div>
@@ -583,6 +668,20 @@ const ChatRow = memo(function ChatRow({
       >
         <button
           type="button"
+          onPointerDown={(e) =>
+            startPull(
+              e,
+              { label: chat.title, icon: MessageSquare },
+              {
+                out: (at) => void openChat(chat.id, at),
+                onto: (id) =>
+                  id !== chat.projectIds[0] &&
+                  void patchChat(chat.id, {
+                    projectIds: [id, ...chat.projectIds.filter((x) => x !== id)],
+                  }),
+              },
+            )
+          }
           onClick={(e) => {
             const sel = useSelection.getState();
             if (e.shiftKey) return sel.rangeTo(chat.id);
@@ -778,32 +877,6 @@ function ChatMenu({ chat, onRename }: { chat: Chat; onRename: () => void }) {
   );
 }
 
-export function StatusDot({
-  status,
-  className,
-}: {
-  status: RunStatus | "done" | undefined;
-  className?: string;
-}) {
-  if (!status || status === "idle") return null;
-  if (status === "running")
-    return (
-      <span className={cn("grid size-4 shrink-0 place-items-center", className)} title="Working">
-        <Loader2 className="size-3.5 animate-spin text-iris" strokeWidth={2.2} />
-      </span>
-    );
-  const look = {
-    waiting: { tone: "bg-amber", title: "Needs your answer" },
-    error: { tone: "bg-rose", title: "Stopped with an error" },
-    done: { tone: "bg-mint", title: "Finished" },
-  }[status];
-  return (
-    <span className={cn("grid size-4 shrink-0 place-items-center", className)} title={look.title}>
-      <span className={cn("size-[7px] rounded-full", look.tone)} />
-    </span>
-  );
-}
-
 function Footer() {
   const view = useUi((s) => s.view);
   const suggested = useSuggestedCount();
@@ -822,6 +895,8 @@ function Footer() {
         <DownloadStatus />
         <PlanStatus />
         <OllamaStatus />
+        <NewsStatus />
+        <PlannedStatus />
         <UsageStatus />
       </div>
       <div className="mt-1 flex items-center gap-0.5 border-t border-line pt-1.5">
@@ -928,6 +1003,59 @@ function PlanStatus() {
   );
 }
 
+function useFresh() {
+  const unseen = useChats((s) => Object.keys(s.unseen).length);
+  const waiting = useChats((s) => s.chats.filter((c) => c.status === "waiting").length);
+  return { unseen, waiting };
+}
+
+function NewsStatus() {
+  const on = useUi((s) => s.view === "news");
+  const { unseen, waiting } = useFresh();
+  return (
+    <button
+      type="button"
+      aria-current={on ? "page" : undefined}
+      title="What your agents did in every project"
+      onClick={() => useUi.getState().setView("news")}
+      className={cn(statusRow, "h-[30px] text-ui", on ? "bg-glass-2 text-fg" : "text-fg-2")}
+    >
+      <Newspaper className="-ml-px size-3.5 shrink-0" strokeWidth={1.9} />
+      What happened
+      {(waiting > 0 || unseen > 0) && (
+        <span className={cn("ml-auto text-2xs", waiting > 0 ? "text-amber" : "text-mint")}>
+          {waiting > 0 ? `${waiting} waiting` : `${unseen} new`}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function PlannedStatus() {
+  const on = useUi((s) => s.view === "planned");
+  const any = usePlanned((s) => s.list.length > 0);
+  const next = usePlanned((s) =>
+    s.list.reduce((at, t) => (t.on && t.nextAt && t.nextAt < at ? t.nextAt : at), Number.MAX_VALUE),
+  );
+  useMinute();
+  if (!any) return null;
+  return (
+    <button
+      type="button"
+      aria-current={on ? "page" : undefined}
+      title="Tasks that agents start by themselves"
+      onClick={() => useUi.getState().setView("planned")}
+      className={cn(statusRow, "h-[30px] text-ui", on ? "bg-glass-2 text-fg" : "text-fg-2")}
+    >
+      <CalendarClock className="-ml-px size-3.5 shrink-0" strokeWidth={1.9} />
+      Planned
+      {next < Number.MAX_VALUE && (
+        <span className="ml-auto truncate pl-2 text-2xs text-fg-3">{fromNow(next)}</span>
+      )}
+    </button>
+  );
+}
+
 function UsageStatus() {
   const on = useUi((s) => s.view === "stats");
   const today = useToday()?.total;
@@ -989,7 +1117,9 @@ function OllamaStatus() {
 }
 
 function Rail() {
-  const projects = useChats((s) => s.projects);
+  const { desk, all } = useDesk();
+  const wall = useUi((s) => s.view === "projects");
+  const planned = usePlanned((s) => s.list.length > 0);
   const chats = useChats((s) => s.chats);
   const { newChat } = useChats.getState();
   const openProject = useUi((s) => s.openProject);
@@ -1025,7 +1155,7 @@ function Rail() {
         </button>
       </Tip>
       <div className="my-1.5 h-px w-6 shrink-0 bg-line" />
-      {projects.map((p) => (
+      {desk.map((p) => (
         <ContextActions key={p.id} actions={() => projectActions(p)}>
           <span className="contents">
             <Tip label={p.name} side="right">
@@ -1048,7 +1178,42 @@ function Rail() {
           </span>
         </ContextActions>
       ))}
+      {all > 0 && (
+        <Tip label="All projects" keys={[modKey, "O"]} side="right">
+          <button
+            type="button"
+            aria-label="All projects"
+            aria-pressed={wall}
+            onClick={toggleWall}
+            className={cn(railBtn, wall && "bg-glass-2 text-fg")}
+          >
+            <LayoutDashboard strokeWidth={1.7} />
+          </button>
+        </Tip>
+      )}
       <div className="flex-1" />
+      <Tip label="What happened" keys={[modKey, "H"]} side="right">
+        <button
+          type="button"
+          aria-label="What happened"
+          className={railBtn}
+          onClick={() => setView("news")}
+        >
+          <Newspaper strokeWidth={1.7} />
+        </button>
+      </Tip>
+      {planned && (
+        <Tip label="Planned tasks" side="right">
+          <button
+            type="button"
+            aria-label="Planned tasks"
+            className={railBtn}
+            onClick={() => setView("planned")}
+          >
+            <CalendarClock strokeWidth={1.7} />
+          </button>
+        </Tip>
+      )}
       <Tip label="Usage" side="right">
         <button
           type="button"

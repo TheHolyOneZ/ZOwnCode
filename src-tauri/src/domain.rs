@@ -149,6 +149,14 @@ pub struct Project {
     pub icon: Option<String>,
     #[ts(optional, type = "number")]
     pub cover_at: Option<i64>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub last_opened: i64,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub away_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-import { openLink } from "@/lib/openLink";
+import { followLink } from "@/features/page/show";
 import "@xterm/xterm/css/xterm.css";
 import { Channel } from "@tauri-apps/api/core";
 import { FitAddon } from "@xterm/addon-fit";
@@ -14,11 +14,13 @@ import { join, stripLine } from "@/lib/paths";
 import { inTauri, isMac } from "@/lib/platform";
 import { filesIn, folderFrom } from "@/lib/terminal";
 import type { Theme } from "@/lib/themes";
+import { IS_MAIN } from "@/lib/windows";
 import { useChats } from "@/stores/chats";
 import { openInPanel } from "@/stores/files";
 import { useTerminalLook } from "@/stores/terminalLook";
 import { useTerminals } from "@/stores/terminals";
 import { currentTheme } from "@/stores/ui";
+import { useWindows } from "@/stores/windows";
 import { coloursOf, schemeOf } from "./colours";
 
 const SYMBOLS = [
@@ -36,9 +38,9 @@ const SYMBOLS = [
 const USUAL = "JetBrains Mono Variable";
 const ACK_EVERY = 100_000;
 const MAX_PASTE = 5_000_000;
-const PASS_ON = new Set(["`", "j", "1", "2", "3", "4", "5", "6", "7"]);
+const PASS_ON = new Set(["`", "j", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 const MOST_KEPT = 6;
-let views = 0;
+let views = Math.floor(Math.random() * 2 ** 31);
 
 export const fontList = (own: string) =>
   [own.trim(), USUAL, ...SYMBOLS]
@@ -211,7 +213,7 @@ function start(id: string, box: HTMLElement): Session {
   let host = NOBODY;
 
   const follow = (e: MouseEvent, uri: string) => {
-    if (e.ctrlKey || e.metaKey) void openLink(uri);
+    if (e.ctrlKey || e.metaKey) followLink(uri);
   };
   const over = { hover: () => host.onHint("open this link"), leave: () => host.onHint(null) };
   const t = new Terminal({
@@ -463,7 +465,11 @@ function start(id: string, box: HTMLElement): Session {
     }),
     t.onTitleChange((title) => useTerminals.getState().tell("titles", id, title)),
   ];
-  el.addEventListener("focusin", () => host.onFocus());
+  el.addEventListener("focusin", () => {
+    if (!IS_MAIN || useWindows.getState().list.length > 0)
+      void ipc.resizeTerminal(id, t.cols, t.rows);
+    host.onFocus();
+  });
   return own;
 }
 

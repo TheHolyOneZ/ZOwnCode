@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { cancelBeat, requestBeat } from '@/lib/calm';
+import { beatTime, cancelBeat, requestBeat } from '@/lib/calm';
 
 type Easing = 'smooth' | 'linear' | 'snappy';
 type Trigger = 'loop' | 'hover' | 'view';
@@ -237,7 +237,7 @@ const ShinyText = ({
       if (raf || !alive) return;
       window.clearTimeout(timer);
       timer = 0;
-      last = performance.now();
+      last = beatTime();
       raf = requestBeat(tick);
     };
 
@@ -288,13 +288,14 @@ const ShinyText = ({
           return;
         }
         state.phase = 'wait';
-        state.resume = now + s.delay * 1000;
+        state.resume = performance.now() + s.delay * 1000;
       }
       if (state.phase === 'wait') {
         if (!state.visible) return;
-        if (now < state.resume) {
+        const rest = state.resume - performance.now();
+        if (rest > 0) {
           window.clearTimeout(timer);
-          timer = window.setTimeout(wake, state.resume - now);
+          timer = window.setTimeout(wake, rest);
           return;
         }
         if (s.yoyo) {
@@ -333,7 +334,7 @@ const ShinyText = ({
       if (s.followPointer) {
         if (state.pos === null) state.pos = nearest();
       } else if (s.trigger === 'hover' && state.phase === 'idle' && !reduce) {
-        sweep(entry(), exit(), performance.now());
+        sweep(entry(), exit(), beatTime());
       }
       wake();
     };
@@ -353,7 +354,7 @@ const ShinyText = ({
       if (!visible) return;
       if (s.trigger === 'view' && !state.seen && !reduce && !s.disabled) {
         state.seen = true;
-        sweep(entry(), exit(), performance.now());
+        sweep(entry(), exit(), beatTime());
       }
       wake();
     });

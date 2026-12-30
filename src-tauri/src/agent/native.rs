@@ -1,4 +1,5 @@
 mod acp;
+pub mod bring;
 mod live;
 
 use std::collections::{HashMap, HashSet};
@@ -33,7 +34,7 @@ use crate::providers::{
 };
 use crate::state::AppState;
 use crate::tools::{
-    self,
+    self, safebox,
     snapshot::{Change, Shot, only_looks},
 };
 use live::Live;
@@ -59,6 +60,8 @@ struct Record {
     session: String,
     cwd: String,
     upto: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fork: bool,
 }
 
 fn key(chat_id: &str) -> String {
@@ -448,6 +451,8 @@ struct Native<'a> {
     ),
     comparing: usize,
     lent: HashMap<String, String>,
+    skill_tool: Option<String>,
+    inside: Option<Arc<safebox::SafeBox>>,
 }
 
 struct Compared {
@@ -466,6 +471,10 @@ impl Native<'_> {
             .zip(&servers)
             .map(|(o, s)| (o.name.clone(), s.name.clone()))
             .collect();
+        self.skill_tool = offers
+            .iter()
+            .find(|o| share::has_skills(&o.id))
+            .map(|o| format!("mcp__{}__{}", o.name, share::SKILL_TOOL));
         offers
     }
 
@@ -1033,6 +1042,7 @@ impl Native<'_> {
         let command = input["command"].as_str().unwrap_or_default().to_string();
         let rule = self.rule_of(&raw);
         if self.always.contains(&raw)
+            || self.skill_tool.as_ref() == Some(&raw)
             || (raw == "Bash" && self.command_allowed(&command))
             || rule.as_ref().is_some_and(|r| self.always_allowed(r))
         {
@@ -1195,6 +1205,29 @@ fn approval_mode(mode: ApprovalMode) -> &'static str {
     }
 }
 
+fn inside_for(
+    state: &AppState,
+    chat: &Chat,
+    cfg: &ProviderConfig,
+) -> Option<Arc<safebox::SafeBox>> {
+    let b = safebox::for_chat(state, chat)?;
+    let home = cc::home().unwrap_or_default();
+    let own = match cfg.kind {
+        ProviderKind::ClaudeCode => vec![
+            home.join(".claude"),
+            home.join(".claude.json"),
+            home.join(".local/share/claude"),
+        ],
+        ProviderKind::Codex => vec![home.join(".codex")],
+        _ => Vec::new(),
+    };
+    let more = own
+        .into_iter()
+        .chain(Account::of(cfg).profile)
+        .chain([cc::workdir()]);
+    Some(Arc::new(b.as_ref().clone().also(more)))
+}
+
 fn claude_key(n: &Native<'_>) -> String {
     json!([
         n.cfg.id,
@@ -1205,6 +1238,7 @@ fn claude_key(n: &Native<'_>) -> String {
         n.chat.model.model_id,
         cc::effort_arg(n.chat.effort),
         n.own_window(),
+        n.inside.as_ref().map(|b| format!("{b:?}")),
     ])
     .to_string()
 }
@@ -1227,11 +1261,24 @@ async fn start_claude(n: &Native<'_>, resume: Option<&str>) -> AppResult<Live> {
     let mcp_path = dir.join("mcp.json");
     cc::write_private(&mcp_path, &cc::bridge_config(&hub, &token)?.to_string())?;
     let settings_path = dir.join("settings.json");
-    cc::write_private(&settings_path, r#"{"showThinkingSummaries":true}"#)?;
+    let skills = dunce::simplified(&n.state.data_dir.join("skills"))
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace(':', "");
+    let settings = json!({
+        "showThinkingSummaries": true,
+        "permissions": { "allow": [format!("Read(//{}/**)", skills.trim_start_matches('/'))] },
+    });
+    cc::write_private(&settings_path, &settings.to_string())?;
 
+    let forks = resume.filter(|id| {
+        records(n.state, &n.chat.id)
+            .iter()
+            .any(|r| r.fork && r.session == *id)
+    });
     let session = match resume {
-        Some(id) => id.to_string(),
-        None => uuid::Uuid::now_v7().to_string(),
+        Some(id) if forks.is_none() => id.to_string(),
+        _ => uuid::Uuid::now_v7().to_string(),
     };
     let mut cmd = cc::claude(&bin, &account);
     cmd.args([
@@ -1259,16 +1306,25 @@ async fn start_claude(n: &Native<'_>, resume: Option<&str>) -> AppResult<Live> {
         cc::set_window(&mut cmd, window);
     }
     match resume {
+        Some(id) if forks.is_some() => {
+            cmd.args(["--resume", id, "--fork-session", "--session-id", &session])
+        }
         Some(id) => cmd.args(["--resume", id]),
         None => cmd.args(["--session-id", &session]),
     };
     for d in &n.extra {
         cmd.arg("--add-dir").arg(d);
     }
+    if n.inside.is_some() {
+        cmd.args(["--append-system-prompt", safebox::SafeBox::note()]);
+    }
     cmd.current_dir(&n.cwd)
         .env("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0")
         .env("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0")
         .env("MCP_TOOL_TIMEOUT", "86400000");
+    if let Some(b) = &n.inside {
+        cmd = b.around(cmd)?;
+    }
     Ok(Live {
         p: Proc::spawn(cmd, token, dir, "Claude Code")?,
         asks,
@@ -1774,6 +1830,9 @@ async fn codex(
     }
     let counted = resume.and_then(|id| cx::tally(&account, id));
     let mut thread = resume.map(str::to_owned);
+    if let Some(b) = &n.inside {
+        cmd = b.around(cmd)?;
+    }
     let mut p = Proc::spawn(cmd, token, dir, "Codex")?;
     p.write(&text, true).await?;
 
@@ -2189,7 +2248,16 @@ pub(super) async fn run(
     let held = records(state, &chat.id)
         .into_iter()
         .find(|r| r.provider == cfg.id && r.cwd == cwd_s && !r.session.is_empty());
-    let place = crate::worktrees::prompt_note(state, chat);
+    let inside = inside_for(state, chat, &cfg);
+    let place = [
+        crate::worktrees::prompt_note(state, chat),
+        crate::planned::prompt_note(state, chat),
+        (inside.is_some() && cfg.kind != ProviderKind::ClaudeCode)
+            .then(|| safebox::SafeBox::note().to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .reduce(|a, b| format!("{a}\n\n{b}"));
     let past = Past::new(before, &cfg.id, held, place);
     let Some(last) = context::to_wire(asked, &cfg.id).pop() else {
         return Err(AppError::invalid("Message is empty."));
@@ -2218,6 +2286,8 @@ pub(super) async fn run(
         compared: mpsc::unbounded_channel(),
         comparing: 0,
         lent: HashMap::new(),
+        skill_tool: None,
+        inside,
     };
     if matches!(mode, RunMode::Wake) {
         let result = match n.cfg.kind {

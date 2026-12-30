@@ -72,6 +72,7 @@ pub(super) async fn start(
             cwd: plan.cwd.clone(),
             by_agent: true,
             shell: None,
+            inside: crate::tools::safebox::for_chat(ctx.state, ctx.chat),
             cols: 120,
             rows: 32,
         },

@@ -67,6 +67,23 @@ export function MenuRadioItem({
   );
 }
 
+export function MenuCheckboxItem({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<typeof M.CheckboxItem>) {
+  return (
+    <M.CheckboxItem className={cn(itemCls, "h-auto min-h-8 py-1.5 pr-2.5", className)} {...props}>
+      <span className="min-w-0 flex-1">{children}</span>
+      <span className="grid size-4 shrink-0 place-items-center rounded-[4px] shadow-[inset_0_0_0_1px_var(--line-3)] group-data-[state=checked]:bg-iris">
+        <M.ItemIndicator>
+          <Check className="size-3 text-iris" strokeWidth={3} />
+        </M.ItemIndicator>
+      </span>
+    </M.CheckboxItem>
+  );
+}
+
 export function MenuLabel({ className, ...props }: React.ComponentProps<typeof M.Label>) {
   return <M.Label className={cn("px-2 pt-1.5 pb-1 text-2xs text-fg-4", className)} {...props} />;
 }

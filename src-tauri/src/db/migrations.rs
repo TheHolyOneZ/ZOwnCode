@@ -217,4 +217,15 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE messages ADD COLUMN duration_ms INTEGER;
     "#,
+    r#"
+    ALTER TABLE projects ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE projects ADD COLUMN away_at INTEGER NOT NULL DEFAULT 0;
+    "#,
+    r#"
+    CREATE TABLE planned (
+        id TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    "#,
 ];

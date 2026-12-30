@@ -34,7 +34,7 @@ function Options({ state }: { state: DesktopState }) {
           hint={
             noTray
               ? "This desktop shows no tray icons, so the window is minimized instead of hidden."
-              : "Chats that are still working go on in the background."
+              : "Chats that are still working and planned tasks go on in the background."
           }
         >
           <Segmented<OnClose>
@@ -60,7 +60,7 @@ function Options({ state }: { state: DesktopState }) {
         <GlobalShortcut state={state} />
         <Row
           label="Keep the computer awake"
-          hint="While an agent works, or a chat waits for a plan limit to reset. The screen can still turn off."
+          hint="While an agent works, a chat waits for a plan limit to reset, or a planned task asks for it. The screen can still turn off."
         >
           <Switch
             checked={settings.keepAwake}

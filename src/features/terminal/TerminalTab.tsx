@@ -223,7 +223,7 @@ export function TerminalTab() {
 
 function Start({ onOpen }: { onOpen: () => void }) {
   return (
-    <div className="flex flex-col items-start gap-2.5 px-4 pt-4">
+    <div className="flex h-full flex-col items-start gap-2.5 overflow-y-auto px-4 pt-4 pb-3">
       <SquareTerminal className="size-4 text-fg-4" strokeWidth={1.7} />
       <p className="max-w-[300px] text-ui text-fg-3">
         Servers and other long commands the agent starts keep running here. You can also open your

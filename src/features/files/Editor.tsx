@@ -18,6 +18,8 @@ import {
   smallestChange,
   wrapping,
 } from "./codemirror";
+import { askFor, goBack, Jumps } from "./Jumps";
+import { jumping } from "./jumping";
 
 interface Kept {
   state: EditorState;
@@ -83,10 +85,13 @@ export function Editor({
     if (!host.current) return;
     const old = kept.get(path);
     const text = textOf(doc, useFiles.getState().drafts);
-    const extra = EditorView.updateListener.of((u) => {
-      if (u.docChanged) useFiles.getState().changed(path, u.state.doc.toString());
-      if (u.docChanged || u.selectionSet) tell.current(caretOf(u.state));
-    });
+    const extra = [
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) useFiles.getState().changed(path, u.state.doc.toString());
+        if (u.docChanged || u.selectionSet) tell.current(caretOf(u.state));
+      }),
+      jumping((v, asked) => void askFor(path, v, asked), goBack),
+    ];
     const state =
       old && old.state.doc.toString() === text
         ? old.state
@@ -129,6 +134,18 @@ export function Editor({
     if (change) v.dispatch({ changes: change });
   }, [doc.file.hash]);
 
+  useEffect(
+    () =>
+      useFiles.subscribe((s, before) => {
+        const v = view.current;
+        if (!v || s.drafts[path] === before.drafts[path]) return;
+        const now = s.docs.find((d) => d.path === path);
+        const change = now && smallestChange(v.state.doc.toString(), textOf(now, s.drafts));
+        if (change) v.dispatch({ changes: change });
+      }),
+    [path],
+  );
+
   useEffect(() => {
     view.current?.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) });
   }, [wrap]);
@@ -144,9 +161,10 @@ export function Editor({
     if (!v || !jump || jumped.current === jump.n) return;
     jumped.current = jump.n;
     const line = v.state.doc.line(Math.max(1, Math.min(jump.line, v.state.doc.lines)));
+    const at = Math.min(line.to, line.from + (jump.column ?? 1) - 1);
     v.dispatch({
-      selection: EditorSelection.cursor(line.from),
-      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+      selection: EditorSelection.cursor(at),
+      effects: EditorView.scrollIntoView(at, { y: "center" }),
     });
     v.focus();
   }, [jump]);
@@ -169,5 +187,10 @@ export function Editor({
     };
   }, [path, chatId, touched, bump, doc.file.hash]);
 
-  return <div ref={host} data-editor className="min-h-0 flex-1 overflow-hidden" />;
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={host} data-editor className="min-h-0 flex-1 overflow-hidden" />
+      <Jumps path={path} />
+    </div>
+  );
 }

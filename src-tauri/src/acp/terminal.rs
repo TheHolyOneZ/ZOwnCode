@@ -7,6 +7,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult};
+use crate::tools::safebox::SafeBox;
 use crate::tools::shell;
 
 const DEFAULT_LIMIT: usize = 1024 * 1024;
@@ -98,6 +99,7 @@ impl Terminal {
         env: &[(String, String)],
         cwd: &Path,
         limit: Option<usize>,
+        inside: Option<&SafeBox>,
     ) -> AppResult<Self> {
         let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1_024, MAX_LIMIT);
         let mut cmd = if args.is_empty() {
@@ -107,8 +109,11 @@ impl Terminal {
         };
         cmd.current_dir(cwd)
             .envs(shell::QUIET_ENV)
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
+            .envs(env.iter().map(|(k, v)| (k, v)));
+        if let Some(b) = inside {
+            cmd = b.around(cmd)?;
+        }
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -194,6 +199,7 @@ mod tests {
             &[],
             &std::env::temp_dir(),
             Some(2_000),
+            None,
         )
         .unwrap();
         assert_eq!(t.wait().await.code, Some(4));
@@ -209,6 +215,7 @@ mod tests {
             &[],
             &std::env::temp_dir(),
             None,
+            None,
         )
         .unwrap();
         t.wait().await;
@@ -218,8 +225,15 @@ mod tests {
 
     #[tokio::test]
     async fn stops_the_whole_command() {
-        let t =
-            Terminal::spawn("sleep 30; echo no", &[], &[], &std::env::temp_dir(), None).unwrap();
+        let t = Terminal::spawn(
+            "sleep 30; echo no",
+            &[],
+            &[],
+            &std::env::temp_dir(),
+            None,
+            None,
+        )
+        .unwrap();
         t.kill();
         let exit = tokio::time::timeout(Duration::from_secs(4), t.wait())
             .await

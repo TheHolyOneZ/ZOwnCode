@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   AtSign,
   Copy,
   FilePlus2,
@@ -20,7 +21,7 @@ import { isInside, join, nameOf, parentOf, within } from "@/lib/paths";
 import { inTauri } from "@/lib/platform";
 import type { FolderEntry } from "@/lib/types";
 import { openAndShow, useFiles } from "@/stores/files";
-import { carryFrom, useCarry, wasCarried } from "./carry";
+import { carryFrom, lift, useCarry, wasCarried } from "./carry";
 import { FileGlyph, FolderGlyph } from "./FileGlyph";
 import type { Touched } from "./useTouched";
 
@@ -217,7 +218,7 @@ function Level(props: TreeProps & { path: string; depth: number }) {
                 data-entry={e.path}
                 data-dir={e.dir || undefined}
                 data-drop-folder={e.dir ? e.path : path}
-                onMouseDown={(ev) => carryFrom(ev, e.path)}
+                onMouseDown={(ev) => carryFrom(ev, e.path, e.dir)}
                 aria-expanded={e.dir ? open : undefined}
                 aria-current={on || undefined}
                 title={e.name}
@@ -351,6 +352,11 @@ function entryActions(
       label: "Show only this folder",
       icon: FolderInput,
       onSelect: () => files.setRoot(e.path),
+    },
+    inTauri && {
+      label: e.dir ? "Open as a project in a new window" : "Open in a new window",
+      icon: AppWindow,
+      onSelect: () => void lift(e.path, e.dir),
     },
     "-",
     { label: "New file", icon: FilePlus2, onSelect: name("file") },

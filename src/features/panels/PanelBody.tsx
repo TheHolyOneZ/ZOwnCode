@@ -4,8 +4,9 @@ import { Idle, Run } from "@/features/cockpit/Run";
 import { type PanelId, placeOf } from "@/lib/arrange";
 import { lazyView } from "@/lib/lazyView";
 import { useActiveChat, useChats, useModel } from "@/stores/chats";
-import { useFiles } from "@/stores/files";
+import { type Scope, useFiles } from "@/stores/files";
 import { arrangementOf, useUi } from "@/stores/ui";
+import { editorWindow } from "@/stores/windows";
 import { mentionFiles } from "../files/mention";
 import { LoadingRows } from "./bits";
 import { ChangesPanel } from "./ChangesPanel";
@@ -13,6 +14,7 @@ import { PlanPanel } from "./PlanPanel";
 
 const Workspace = lazyView(() => import("../files/Workspace"), "Workspace");
 const Widget = lazyView(() => import("../widgets/Widget"), "Widget");
+const PagePanel = lazyView(() => import("../page/PagePanel"), "PagePanel");
 const TerminalTab = lazyView(() => import("../terminal/TerminalTab"), "TerminalTab");
 
 export const PanelBody = memo(function PanelBody({ id }: { id: PanelId }) {
@@ -30,7 +32,11 @@ function bodyOf(id: PanelId) {
     case "files":
       return <FilesPanel />;
     case "editor":
-      return <EditorPanel />;
+      return <EditorPanel scope="all" />;
+    case "project-editor":
+      return <EditorPanel scope="chat" />;
+    case "page":
+      return <PagePanel />;
     case "limits":
       return <LimitsPanel />;
     case "run":
@@ -44,7 +50,10 @@ const mention = (path: string, _dir: boolean, lines?: string) => mentionFiles([p
 
 function FilesPanel() {
   const chat = useActiveChat();
-  const split = useUi((s) => !!placeOf(arrangementOf(s), "editor"));
+  const split = useUi((s) => {
+    const a = arrangementOf(s);
+    return !!placeOf(a, "editor") || !!placeOf(a, "project-editor") || !!editorWindow();
+  });
   const reading = useFiles((s) => s.pane === "doc" && s.docs.length > 0) && !split;
   const setReading = useUi((s) => s.setReading);
   useEffect(() => setReading("files", reading), [reading, setReading]);
@@ -59,9 +68,11 @@ function FilesPanel() {
   );
 }
 
-function EditorPanel() {
+function EditorPanel({ scope }: { scope: Scope }) {
   const chat = useActiveChat();
-  return <Workspace chatId={chat?.id} part="doc" onMention={mention} className="h-full" />;
+  return (
+    <Workspace chatId={chat?.id} part="doc" scope={scope} onMention={mention} className="h-full" />
+  );
 }
 
 function useShownModel() {

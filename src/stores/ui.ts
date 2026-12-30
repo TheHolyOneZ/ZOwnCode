@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 import {
   type Arrangement,
   cleaned,
@@ -20,8 +20,11 @@ import {
   sized,
   toggled,
 } from "@/lib/arrange";
+import type { Arranged, KeepDays } from "@/lib/desk";
 import { type Theme, type ThemeKind, themeOf, withAccent } from "@/lib/themes";
-import type { ApprovalMode } from "@/lib/types";
+import type { ApprovalMode, ChatMode } from "@/lib/types";
+import { keptByMain } from "@/lib/windows";
+import type { Compare } from "./compare";
 
 export type EffectsLevel = "full" | "reduced" | "off";
 export type ThemeChoice = "system" | "nocturne" | "dawn";
@@ -72,12 +75,23 @@ export type SettingsSection =
   | "tools"
   | "workflows"
   | "desktop"
+  | "phone"
   | "appearance"
   | "terminal"
   | "shortcuts"
   | "data"
   | "about";
-export type MainView = "chat" | "memories" | "skills" | "models" | "stats" | "project";
+export type MainView =
+  | "chat"
+  | "memories"
+  | "skills"
+  | "models"
+  | "stats"
+  | "project"
+  | "projects"
+  | "compare"
+  | "news"
+  | "planned";
 export type ModelsTab = "store" | "media" | "installed";
 export type ProjectTab = "overview" | "files" | "instructions" | "tools";
 
@@ -134,7 +148,18 @@ interface UiState {
   stillPages: boolean;
   roomy: boolean;
   expandedProjects: Record<string, boolean>;
+  keepProjects: KeepDays;
+  setKeepProjects: (days: KeepDays) => void;
+  projectsBy: Arranged;
+  setProjectsBy: (how: Arranged) => void;
+  compares: Compare[];
+  compareId: string | null;
+  newsSeen: number;
+  pages: Record<string, string>;
+  setPage: (key: string, address: string) => void;
   defaultApproval: ApprovalMode;
+  defaultMode: ChatMode;
+  setDefaultMode: (mode: ChatMode) => void;
   ownCopies: boolean;
   setOwnCopies: (on: boolean) => void;
   theme: ThemeChoice;
@@ -397,7 +422,19 @@ export const useUi = create<UiState>()(
       stillPages: false,
       roomy: false,
       expandedProjects: {},
+      keepProjects: 3,
+      setKeepProjects: (keepProjects) => set({ keepProjects }),
+      projectsBy: "name",
+      setProjectsBy: (projectsBy) => set({ projectsBy }),
+      compares: [],
+      compareId: null,
+      newsSeen: 0,
+      pages: {},
+      setPage: (key, address) =>
+        set((s) => (s.pages[key] === address ? {} : { pages: { ...s.pages, [key]: address } })),
       defaultApproval: "auto_edit",
+      defaultMode: "agent",
+      setDefaultMode: (defaultMode) => set({ defaultMode }),
       ownCopies: false,
       setOwnCopies: (ownCopies) => set({ ownCopies }),
       theme: "nocturne",
@@ -452,13 +489,7 @@ export const useUi = create<UiState>()(
           layoutId: known ? kept.layoutId : DEFAULT_LAYOUT,
         };
       },
-      storage: createJSONStorage(() => {
-        try {
-          return localStorage;
-        } catch {
-          return sessionStorage;
-        }
-      }),
+      storage: keptByMain(),
       partialize: (s) => ({
         sidebar: s.sidebar,
         sidebarWidth: s.sidebarWidth,
@@ -473,7 +504,13 @@ export const useUi = create<UiState>()(
         stillPages: s.stillPages,
         showEdits: s.showEdits,
         expandedProjects: s.expandedProjects,
+        keepProjects: s.keepProjects,
+        projectsBy: s.projectsBy,
+        compares: s.compares,
+        newsSeen: s.newsSeen,
+        pages: s.pages,
         defaultApproval: s.defaultApproval,
+        defaultMode: s.defaultMode,
         ownCopies: s.ownCopies,
         theme: s.theme,
         darkTheme: s.darkTheme,

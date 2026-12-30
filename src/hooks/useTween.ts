@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { cancelBeat, requestBeat } from "@/lib/calm";
+import { beatTime, cancelBeat, requestBeat } from "@/lib/calm";
+import { eased } from "@/lib/ease";
 
 export function useTween(target: number, ms = 900): number {
   const [value, setValue] = useState(target);
@@ -11,12 +12,11 @@ export function useTween(target: number, ms = 900): number {
     from.current = valueRef.current;
     if (from.current === target) return;
     let raf = 0;
-    const start = performance.now();
+    const start = beatTime();
     const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / ms);
-      const eased = 1 - (1 - t) ** 3;
-      setValue(from.current + (target - from.current) * eased);
-      if (t < 1) raf = requestBeat(tick);
+      const passed = now - start;
+      setValue(eased(from.current, target, passed / ms));
+      if (passed < ms) raf = requestBeat(tick);
     };
     raf = requestBeat(tick);
     return () => cancelBeat(raf);

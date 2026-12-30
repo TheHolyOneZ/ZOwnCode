@@ -16,7 +16,7 @@ use crate::providers;
 use crate::state::AppState;
 use crate::worktrees;
 
-const QUICK: Duration = Duration::from_secs(20);
+pub(super) const QUICK: Duration = Duration::from_secs(20);
 const HOOKS: Duration = Duration::from_secs(600);
 const FEW: usize = 300;
 const DIFF_ROOM: usize = 24_000;
@@ -46,8 +46,8 @@ pub struct CommitDone {
     pub files: u32,
 }
 
-struct Repo {
-    root: PathBuf,
+pub(super) struct Repo {
+    pub(super) root: PathBuf,
 }
 
 impl Repo {
@@ -65,7 +65,7 @@ impl Repo {
         })
     }
 
-    async fn git(
+    pub(super) async fn git(
         &self,
         args: &[&str],
         stdin: Option<Vec<u8>>,
@@ -81,7 +81,7 @@ impl Repo {
         git::output(&call, args, stdin).await
     }
 
-    async fn line(&self, args: &[&str]) -> Option<String> {
+    pub(super) async fn line(&self, args: &[&str]) -> Option<String> {
         let out = self.git(args, None, QUICK).await.ok()?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !text.is_empty()).then_some(text)
@@ -129,7 +129,7 @@ impl Repo {
         Ok((open, committed))
     }
 
-    async fn commit(&self, files: &[String], message: &str) -> AppResult<CommitDone> {
+    pub(super) async fn commit(&self, files: &[String], message: &str) -> AppResult<CommitDone> {
         let list = files.join("\0").into_bytes();
         let from = ["--pathspec-from-file=-", "--pathspec-file-nul"];
         let add = [&["add", "-A"][..], &from].concat();
@@ -216,7 +216,7 @@ fn refused(out: &Output) -> AppError {
     ))
 }
 
-async fn repos(state: &AppState, chat_id: &str) -> AppResult<Vec<(Repo, CommitRepo)>> {
+pub(super) async fn repos(state: &AppState, chat_id: &str) -> AppResult<Vec<(Repo, CommitRepo)>> {
     let chat = state.db.get_chat(chat_id)?;
     let copies = state.db.chat_worktrees(chat_id)?;
     let touched: Vec<PathBuf> = state
@@ -274,7 +274,7 @@ async fn chosen(state: &AppState, chat_id: &str, root: &str) -> AppResult<(Repo,
     Ok((repo, files))
 }
 
-fn asked(m: &Message) -> String {
+pub(super) fn asked(m: &Message) -> String {
     m.parts
         .iter()
         .filter_map(|p| match p {
@@ -288,7 +288,7 @@ fn asked(m: &Message) -> String {
         .collect()
 }
 
-fn tidy(raw: &str) -> String {
+pub(super) fn tidy(raw: &str) -> String {
     raw.trim()
         .trim_start_matches("```text")
         .trim_matches('`')
@@ -363,10 +363,10 @@ pub async fn commit_changes(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    async fn repo(name: &str) -> Repo {
+    pub async fn repo(name: &str) -> Repo {
         let dir = std::env::temp_dir().join(format!("zown-{name}-{}", crate::util::new_id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         let r = Repo {
@@ -383,7 +383,7 @@ mod tests {
         r
     }
 
-    fn put(r: &Repo, name: &str, text: &str) -> (String, String) {
+    pub fn put(r: &Repo, name: &str, text: &str) -> (String, String) {
         let path = r.root.join(name);
         std::fs::write(&path, text).unwrap();
         (path.to_string_lossy().into_owned(), name.to_string())

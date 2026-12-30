@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -49,14 +49,19 @@ pub fn start(
         .ok_or("the desktop refused it")?;
     let ended = Rc::new(ended);
     let dropped = ended.clone();
-    drag.connect_drop_performed(move |_, _| dropped(true));
+    let released = Rc::new(Cell::new(false));
+    let release = released.clone();
+    drag.connect_drop_performed(move |_, _| {
+        release.set(true);
+        dropped(false);
+    });
     let hooks = vec![
         window.connect_drag_data_get(move |_, _, data, _, _| {
             let list: Vec<&str> = uris.iter().map(String::as_str).collect();
             data.set_uris(&list);
         }),
-        window.connect_drag_failed(move |_, _, _| {
-            ended(false);
+        window.connect_drag_failed(move |_, _, why| {
+            ended(released.get() || why == gtk::DragResult::NoTarget);
             glib::Propagation::Proceed
         }),
         window.connect_drag_end(|w, _| unhook(w)),

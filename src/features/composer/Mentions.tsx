@@ -148,11 +148,3 @@ export function SuggestMenu({
     </AnimatePresence>
   );
 }
-
-export function requestInsert(text: string) {
-  window.dispatchEvent(new CustomEvent("zown:insert", { detail: text }));
-}
-
-export function requestMention(path: string) {
-  window.dispatchEvent(new CustomEvent("zown:mention", { detail: path }));
-}

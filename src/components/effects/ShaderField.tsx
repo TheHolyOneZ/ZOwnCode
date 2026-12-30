@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { cancelBeat, requestBeat } from "@/lib/calm";
+import { beatTime, cancelBeat, requestBeat } from "@/lib/calm";
 import type { Rgb } from "@/lib/colorMath";
+import { type Drift, drifted, FIRST } from "@/lib/ease";
 
 export type FieldKind = "stars" | "waves" | "mesh" | "horizon" | "rain";
 
@@ -241,7 +242,7 @@ export function ShaderField({
     const vao = gl.createVertexArray();
     let raf = 0;
     let last = 0;
-    let time = 40;
+    let drift: Drift = { time: FIRST, shown: 1 };
     let gone = false;
 
     const draw = (stamp: number) => {
@@ -250,14 +251,14 @@ export function ShaderField({
       const s = now.current;
       const dt = Math.min(0.15, Math.max(0, (stamp - last) / 1000));
       last = stamp;
-      time += dt * s.speed * 2;
+      drift = drifted(drift, dt, s.speed * 2);
       gl.viewport(0, 0, el.width, el.height);
       // biome-ignore lint/correctness/useHookAtTopLevel: a WebGL call, not a hook
       gl.useProgram(program);
       gl.bindVertexArray(vao);
       gl.uniform2f(u.size, el.width, el.height);
-      gl.uniform1f(u.time, time);
-      gl.uniform1f(u.glow, s.glow);
+      gl.uniform1f(u.time, drift.time);
+      gl.uniform1f(u.glow, s.glow * drift.shown);
       gl.uniform3f(u.a, s.a[0] / 255, s.a[1] / 255, s.a[2] / 255);
       gl.uniform3f(u.b, s.b[0] / 255, s.b[1] / 255, s.b[2] / 255);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -265,7 +266,7 @@ export function ShaderField({
     };
     const start = () => {
       if (raf || gone) return;
-      last = performance.now();
+      last = beatTime();
       raf = requestBeat(draw);
     };
     const resize = () => {

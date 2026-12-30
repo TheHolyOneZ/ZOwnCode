@@ -12,8 +12,9 @@ use super::attach::{self, Attachment};
 use crate::agent::{INSTRUCTION_FILES, chat_roots};
 use crate::domain::Project;
 use crate::error::{AppError, AppResult};
+use crate::state::AppState;
 use crate::tools::{fs, git};
-use crate::util::new_id;
+use crate::util::{new_id, now_ms};
 
 const MAX_ICON: usize = 96 * 1024;
 const MAX_COVER: usize = 4 * 1024 * 1024;
@@ -26,21 +27,11 @@ fn hue_for(path: &str) -> i64 {
     (h % 360) as i64
 }
 
-#[tauri::command(async)]
-pub fn add_project(state: St<'_>, path: String) -> AppResult<Project> {
-    let p = dunce::canonicalize(Path::new(&path))
-        .map_err(|_| AppError::not_found(format!("Folder not found: {path}")))?;
-    if !p.is_dir() {
-        return Err(AppError::invalid("Choose a folder, not a file."));
-    }
-    let path = p.to_string_lossy().into_owned();
-    if let Some(existing) = state.db.find_project_by_path(&path)? {
-        state.db.touch_project(&existing.id)?;
-        return Ok(existing);
-    }
-    let project = Project {
+fn new_project(folder: &Path, last_opened: i64) -> Project {
+    let path = folder.to_string_lossy().into_owned();
+    Project {
         id: new_id(),
-        name: p
+        name: folder
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone()),
@@ -49,9 +40,287 @@ pub fn add_project(state: St<'_>, path: String) -> AppResult<Project> {
         instructions: String::new(),
         icon: None,
         cover_at: None,
-    };
+        pinned: false,
+        last_opened,
+        away_at: 0,
+    }
+}
+
+fn folder_at(path: &str) -> AppResult<PathBuf> {
+    let p = dunce::canonicalize(Path::new(path))
+        .map_err(|_| AppError::not_found(format!("Folder not found: {path}")))?;
+    if !p.is_dir() {
+        return Err(AppError::invalid("Choose a folder, not a file."));
+    }
+    Ok(p)
+}
+
+pub fn project_at(state: &AppState, folder: &Path) -> AppResult<Project> {
+    if crate::preview::too_wide(folder) {
+        return Err(AppError::invalid(
+            "That folder holds too much for a project.",
+        ));
+    }
+    opened_at(state, &folder_at(&folder.to_string_lossy())?)
+}
+
+fn opened_at(state: &AppState, p: &Path) -> AppResult<Project> {
+    if let Some(existing) = state.db.find_project_by_path(&p.to_string_lossy())? {
+        state.db.touch_project(&existing.id)?;
+        return state.db.get_project(&existing.id);
+    }
+    let project = new_project(p, now_ms());
     state.db.insert_project(&project)?;
     Ok(project)
+}
+
+#[tauri::command(async)]
+pub fn add_project(state: St<'_>, path: String) -> AppResult<Project> {
+    opened_at(&state, &folder_at(&path)?)
+}
+
+#[tauri::command(async)]
+pub fn add_projects(state: St<'_>, paths: Vec<String>) -> AppResult<Vec<Project>> {
+    let mut out = Vec::new();
+    for path in &paths {
+        let p = folder_at(path)?;
+        let known = state.db.find_project_by_path(&p.to_string_lossy())?;
+        let project = match known {
+            Some(p) => p,
+            None => {
+                let project = new_project(&p, 0);
+                state.db.insert_project(&project)?;
+                project
+            }
+        };
+        if !out.iter().any(|o: &Project| o.id == project.id) {
+            out.push(project);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command(async)]
+pub fn touch_project(state: St<'_>, id: String) -> AppResult<Project> {
+    state.db.touch_project(&id)?;
+    state.db.get_project(&id)
+}
+
+#[derive(Debug, Clone, Serialize, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FoundFolder {
+    pub path: String,
+    pub name: String,
+    pub within: String,
+    pub likely: bool,
+    pub known: bool,
+    #[ts(type = "number")]
+    pub changed_at: i64,
+}
+
+const DEPTH: usize = 3;
+const MOST_FOUND: usize = 600;
+const MOST_LOOKED: usize = 6000;
+const PASSED_BY: [&str; 13] = [
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    "vendor",
+    "venv",
+    "__pycache__",
+    "bin",
+    "obj",
+    "Library",
+    "Applications",
+    "lost+found",
+];
+const COMMON: [&str; 17] = [
+    "legacy", "src", "lib", "assets", "docs", "doc", "test", "tests", "tmp", "temp", "backup",
+    "backups", "releases", "archive", "old", "images", "tools",
+];
+const SIGNS: [&str; 26] = [
+    "LICENSE",
+    "LICENSE.txt",
+    "build.sh",
+    "Dockerfile",
+    "docker-compose.yml",
+    "setup.py",
+    ".git",
+    "package.json",
+    "Cargo.toml",
+    "pyproject.toml",
+    "requirements.txt",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "composer.json",
+    "Gemfile",
+    "CMakeLists.txt",
+    "Makefile",
+    "meson.build",
+    "index.html",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "README.md",
+    "deno.json",
+    "pubspec.yaml",
+];
+
+fn looks_like_one(names: &[String]) -> bool {
+    names.iter().any(|n| {
+        SIGNS.contains(&n.as_str())
+            || [
+                ".sln",
+                ".slnx",
+                ".csproj",
+                ".vcxproj",
+                ".xcodeproj",
+                ".godot",
+                ".uproject",
+            ]
+            .iter()
+            .any(|end| n.ends_with(end))
+    })
+}
+
+fn changed_at(folder: &Path) -> i64 {
+    let time = |p: PathBuf| {
+        let at = p.metadata().ok()?.modified().ok()?;
+        let ms = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+        i64::try_from(ms).ok()
+    };
+    [
+        folder.to_path_buf(),
+        folder.join(".git/index"),
+        folder.join(".git/HEAD"),
+    ]
+    .into_iter()
+    .filter_map(time)
+    .max()
+    .unwrap_or(0)
+}
+
+fn found_at(folder: &Path, root: &Path, likely: bool) -> FoundFolder {
+    let within = folder.parent().unwrap_or(root);
+    FoundFolder {
+        path: folder.to_string_lossy().into_owned(),
+        name: folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        within: within
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default(),
+        likely,
+        known: false,
+        changed_at: changed_at(folder),
+    }
+}
+
+fn look_in(folder: &Path, root: &Path, depth: usize, left: &mut usize) -> Vec<FoundFolder> {
+    if *left == 0 {
+        return Vec::new();
+    }
+    *left -= 1;
+    let mut names = Vec::new();
+    let mut folders = Vec::new();
+    let mut files = 0;
+    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            if !name.starts_with('.') && !PASSED_BY.contains(&name.as_str()) {
+                folders.push(e.path());
+            }
+        } else if !name.starts_with('.') {
+            files += 1;
+        }
+        names.push(name);
+    }
+    if depth > 0 && looks_like_one(&names) {
+        return vec![found_at(folder, root, true)];
+    }
+    let mut inside: Vec<FoundFolder> = Vec::new();
+    if depth < DEPTH {
+        folders.sort();
+        for f in &folders {
+            inside.extend(look_in(f, root, depth + 1, left));
+        }
+    }
+    if depth == 0 {
+        return inside;
+    }
+    let here = folder.to_string_lossy();
+    let next = inside
+        .iter()
+        .filter(|f| f.likely && Path::new(&f.path).parent() == Some(folder))
+        .filter(|f| !COMMON.contains(&f.name.to_lowercase().as_str()))
+        .count();
+    let deeper = inside.iter().filter(|f| f.likely).count();
+    if next >= 3 || (deeper >= 4 && files == 0) {
+        inside.retain(|f| f.path.starts_with(here.as_ref()));
+        return inside;
+    }
+    if names.is_empty() {
+        return Vec::new();
+    }
+    vec![found_at(folder, root, deeper > 0)]
+}
+
+fn find_projects(folder: &Path) -> Vec<FoundFolder> {
+    let mut left = MOST_LOOKED;
+    let mut out = look_in(folder, folder, 0, &mut left);
+    out.truncate(MOST_FOUND);
+    let mut groups: HashMap<String, (usize, usize)> = HashMap::new();
+    for f in &out {
+        let g = groups.entry(f.within.clone()).or_default();
+        g.0 += 1;
+        g.1 += usize::from(f.likely);
+    }
+    for f in &mut out {
+        let (all, sure) = groups[&f.within];
+        let named = !COMMON.contains(&f.name.to_lowercase().as_str());
+        f.likely = named && (f.likely || all >= 4 && sure * 2 >= all);
+    }
+    out.sort_by_key(|f| (f.within.clone(), f.name.to_lowercase()));
+    out
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FolderLook {
+    pub path: String,
+    pub is_project: bool,
+    pub found: Vec<FoundFolder>,
+}
+
+#[tauri::command(async)]
+pub fn look_for_projects(state: St<'_>, path: String) -> AppResult<FolderLook> {
+    let folder = folder_at(&path)?;
+    let names: Vec<String> = std::fs::read_dir(&folder)?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let known: std::collections::HashSet<String> = state
+        .db
+        .list_projects()?
+        .into_iter()
+        .map(|p| p.path)
+        .collect();
+    let mut found = find_projects(&folder);
+    for f in &mut found {
+        f.known = known.contains(&f.path);
+    }
+    Ok(FolderLook {
+        path: folder.to_string_lossy().into_owned(),
+        is_project: looks_like_one(&names),
+        found,
+    })
 }
 
 fn check_image(data: &str, max: usize, what: &str) -> AppResult<()> {
@@ -470,6 +739,9 @@ mod tests {
             instructions: String::new(),
             icon: icon.map(Into::into),
             cover_at: None,
+            pinned: false,
+            last_opened: 0,
+            away_at: 0,
         }
     }
 

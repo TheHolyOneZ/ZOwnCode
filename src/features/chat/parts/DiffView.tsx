@@ -1,5 +1,6 @@
-import { FilePen } from "lucide-react";
+import { Check, FilePen, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ChangePart } from "@/lib/changeParts";
 import { cn } from "@/lib/cn";
 import { codePlugin, codeThemes } from "@/lib/codePlugin";
 import { isNewFile, sideOf, worthColours } from "@/lib/diffTokens";
@@ -77,16 +78,75 @@ function Found({ text, find }: { text: string; find: string }) {
   );
 }
 
+export interface PartActions {
+  list: ChangePart[];
+  kept: ReadonlySet<string>;
+  onKeep: (part: ChangePart) => void;
+  onAgain: (part: ChangePart) => void;
+  onUndo: (part: ChangePart) => void;
+}
+
+const partBtn =
+  "flex h-6 items-center gap-1 rounded-[5px] px-1.5 font-sans text-2xs text-fg-2 hover:bg-glass-2 hover:text-fg [&_svg]:size-3";
+
+function inParts(
+  lines: DiffLine[],
+  { list, kept, onKeep, onAgain, onUndo }: PartActions,
+  row: (l: DiffLine, i: number) => React.ReactNode,
+) {
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  for (const p of list) {
+    out.push(...lines.slice(at, p.from).map((l, k) => row(l, at + k)));
+    const done = kept.has(p.id);
+    out.push(
+      <div key={`part-${p.id}`} className="group/part relative">
+        <div className="sticky right-2 z-1 ml-auto h-0 w-max">
+          <div
+            className={cn(
+              "glass-strong flex translate-y-0.5 rounded-ctl p-0.5 transition-opacity",
+              !done && "opacity-0 group-focus-within/part:opacity-100 group-hover/part:opacity-100",
+            )}
+          >
+            {done ? (
+              <button type="button" className={partBtn} onClick={() => onAgain(p)}>
+                <Check className="text-mint" strokeWidth={2.4} /> Kept
+              </button>
+            ) : (
+              <>
+                <button type="button" className={partBtn} onClick={() => onUndo(p)}>
+                  <Undo2 /> Undo
+                </button>
+                <button type="button" className={partBtn} onClick={() => onKeep(p)}>
+                  <Check /> Keep
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <div className={cn(done && "opacity-45")}>
+          {lines.slice(p.from, p.to + 1).map((l, k) => row(l, p.from + k))}
+        </div>
+      </div>,
+    );
+    at = p.to + 1;
+  }
+  out.push(...lines.slice(at).map((l, k) => row(l, at + k)));
+  return out;
+}
+
 export function DiffLines({
   lines,
   name,
   find: wanted = "",
   className,
+  parts,
 }: {
   lines: DiffLine[];
   name?: string;
   find?: string;
   className?: string;
+  parts?: PartActions;
 }) {
   const tokens = useTokens(lines, name);
   const dark = useResolvedTheme() !== "dawn";
@@ -101,53 +161,48 @@ export function DiffLines({
   useEffect(() => {
     if (find) box.current?.querySelector("mark")?.scrollIntoView({ block: "center" });
   }, [lines, find]);
+  const row = (l: DiffLine, i: number) =>
+    l.kind === "hunk" ? (
+      i > 0 && <div key={i} title={l.text} className="my-1.5 h-px bg-line-3" />
+    ) : (
+      <div
+        key={i}
+        className={cn(
+          "flex",
+          !fresh && l.kind === "add" && "bg-mint/12",
+          l.kind === "del" && "bg-rose/12",
+        )}
+      >
+        <span className="w-11 shrink-0 pr-2.5 text-right text-fg-4 tabular-nums select-none">
+          {l.newNo ?? l.oldNo}
+        </span>
+        {!fresh && (
+          <span
+            className={cn("w-4 shrink-0 select-none", l.kind === "add" ? "text-mint" : "text-rose")}
+          >
+            {l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}
+          </span>
+        )}
+        <span className="pr-4 whitespace-pre text-fg">
+          {hit(l) ? (
+            <Found text={l.text} find={find} />
+          ) : (
+            (tokens[i]?.map((t, k) => (
+              <span key={k} style={{ color: colour(t) }}>
+                {t.content}
+              </span>
+            )) ??
+            (l.text || " "))
+          )}
+        </span>
+      </div>
+    );
   return (
     <div
       ref={box}
       className={cn("overflow-auto py-1.5 font-mono text-[12px] leading-[1.65]", className)}
     >
-      <div className="w-max min-w-full">
-        {lines.map((l, i) =>
-          l.kind === "hunk" ? (
-            i > 0 && <div key={i} title={l.text} className="my-1.5 h-px bg-line-3" />
-          ) : (
-            <div
-              key={i}
-              className={cn(
-                "flex",
-                !fresh && l.kind === "add" && "bg-mint/12",
-                l.kind === "del" && "bg-rose/12",
-              )}
-            >
-              <span className="w-11 shrink-0 pr-2.5 text-right text-fg-4 tabular-nums select-none">
-                {l.newNo ?? l.oldNo}
-              </span>
-              {!fresh && (
-                <span
-                  className={cn(
-                    "w-4 shrink-0 select-none",
-                    l.kind === "add" ? "text-mint" : "text-rose",
-                  )}
-                >
-                  {l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}
-                </span>
-              )}
-              <span className="pr-4 whitespace-pre text-fg">
-                {hit(l) ? (
-                  <Found text={l.text} find={find} />
-                ) : (
-                  (tokens[i]?.map((t, k) => (
-                    <span key={k} style={{ color: colour(t) }}>
-                      {t.content}
-                    </span>
-                  )) ??
-                  (l.text || " "))
-                )}
-              </span>
-            </div>
-          ),
-        )}
-      </div>
+      <div className="w-max min-w-full">{parts ? inParts(lines, parts, row) : lines.map(row)}</div>
     </div>
   );
 }
@@ -159,6 +214,7 @@ export function DiffView({
   note,
   tall,
   find,
+  parts,
 }: {
   lines: DiffLine[];
   name?: string;
@@ -166,6 +222,7 @@ export function DiffView({
   note?: string;
   tall?: boolean;
   find?: string;
+  parts?: PartActions;
 }) {
   return (
     <div className="well selectable overflow-hidden rounded-card">
@@ -184,6 +241,7 @@ export function DiffView({
         lines={lines}
         name={name ?? title}
         find={find}
+        parts={parts}
         className={tall ? undefined : "max-h-[360px]"}
       />
     </div>

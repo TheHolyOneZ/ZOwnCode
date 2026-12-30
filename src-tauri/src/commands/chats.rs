@@ -3,6 +3,7 @@ use tauri::AppHandle;
 use ts_rs::TS;
 
 use super::St;
+use crate::agent::native::bring::{self, CliChat};
 use crate::agent::{self, DEFAULT_TITLE, UserInput};
 use crate::domain::{
     ApprovalMode, ArchitectConfig, Chat, ChatMode, Effort, Message, ModelRef, Part, PlanStatus,
@@ -11,6 +12,7 @@ use crate::domain::{
 use crate::error::AppError;
 use crate::error::AppResult;
 use crate::events::{AgentEvent, emit};
+use crate::state::AppState;
 use crate::util::{new_id, now_ms};
 use crate::worktrees;
 
@@ -59,11 +61,15 @@ impl NewChat {
 
 #[tauri::command]
 pub async fn create_chat(state: St<'_>, input: NewChat) -> AppResult<Chat> {
+    make_chat(&state, input).await
+}
+
+pub async fn make_chat(state: &AppState, input: NewChat) -> AppResult<Chat> {
     let own_copy = input.own_copy.clone();
     let chat = input.into_chat();
     state.db.insert_chat(&chat)?;
     if let Some(hint) = own_copy
-        && let Err(e) = worktrees::start(&state, &chat, &hint).await
+        && let Err(e) = worktrees::start(state, &chat, &hint).await
     {
         state.db.delete_chat(&chat.id)?;
         return Err(e);
@@ -72,6 +78,30 @@ pub async fn create_chat(state: St<'_>, input: NewChat) -> AppResult<Chat> {
         let _ = state.db.touch_project(pid);
     }
     Ok(chat)
+}
+
+#[tauri::command(async)]
+pub fn list_cli_chats(state: St<'_>) -> Vec<CliChat> {
+    bring::list(&state)
+}
+
+#[tauri::command(async)]
+pub fn bring_cli_chat(
+    state: St<'_>,
+    path: String,
+    effort: Effort,
+    approval_mode: ApprovalMode,
+    fallback: Option<ModelRef>,
+) -> AppResult<Chat> {
+    let want = bring::Wanted {
+        path,
+        effort,
+        approval_mode,
+        fallback,
+    };
+    bring::bring(&state, want, |folder| {
+        super::projects::project_at(&state, folder).ok()
+    })
 }
 
 #[tauri::command(async)]

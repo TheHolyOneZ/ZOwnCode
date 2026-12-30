@@ -1,5 +1,6 @@
 import {
   Brain,
+  CalendarClock,
   ChartNoAxesColumn,
   Clapperboard,
   Download,
@@ -22,6 +23,7 @@ import { exportChat } from "@/lib/exportChat";
 import { errorMessage, ipc } from "@/lib/ipc";
 import type { Chat, ChatMode, MediaKind } from "@/lib/types";
 import { useChats } from "@/stores/chats";
+import { planTask } from "@/stores/planned";
 import { useUi } from "@/stores/ui";
 import { requestRewind } from "../chat/RewindDialog";
 
@@ -143,6 +145,13 @@ export const COMMANDS: AppCommand[] = [
       useChats.getState().newChat(c.projectIds[0]);
       useUi.getState().setView("chat");
     },
+  },
+  {
+    name: "later",
+    detail: "Let this start by itself, at a time you choose or again and again",
+    icon: CalendarClock,
+    takes: "what should be done",
+    run: (_, rest) => planTask(rest ? { text: rest } : {}),
   },
   {
     name: "review",

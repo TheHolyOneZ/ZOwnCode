@@ -7,11 +7,11 @@ import { useChangeCount } from "@/lib/changes";
 import { cn } from "@/lib/cn";
 import { modKey } from "@/lib/platform";
 import { useChats } from "@/stores/chats";
-import { MAX_TREE, MIN_TREE, TREE_W, useFiles } from "@/stores/files";
-import { ClashDialog } from "./ClashDialog";
+import { MAX_TREE, MIN_TREE, type Scope, TREE_W, useFiles, useTabs } from "@/stores/files";
 import { useCarry } from "./carry";
-import { CloseDialog, DocView } from "./DocView";
+import { DocView } from "./DocView";
 import { FinderBox, Found } from "./Finder";
+import { newNote } from "./notes";
 import { PlacePicker } from "./PlacePicker";
 import { type Naming, Tree } from "./Tree";
 import { useTouched } from "./useTouched";
@@ -24,12 +24,14 @@ export function Workspace({
   start,
   onMention,
   part = "both",
+  scope = "all",
   className,
 }: {
   chatId?: string;
   start?: string;
   onMention?: (path: string, dir: boolean, lines?: string) => void;
   part?: "both" | "tree" | "doc";
+  scope?: Scope;
   className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -39,7 +41,12 @@ export function Workspace({
   const [naming, setNaming] = useState<Naming>(null);
   const root = useFiles((s) => s.root);
   const pane = useFiles((s) => s.pane);
-  const doc = useFiles((s) => s.docs.find((d) => d.path === s.active));
+  const tabs = useTabs(scope);
+  const doc = tabs.docs.find((d) => d.path === tabs.active);
+  const { room } = tabs;
+  useEffect(() => {
+    if (room) void useFiles.getState().enterRoom(room);
+  }, [room]);
   const version = useFiles((s) => s.version);
   const bump = useChangeCount(chatId);
   const projectKey = useChats((s) =>
@@ -218,6 +225,7 @@ export function Workspace({
       {showDoc && doc ? (
         <DocView
           doc={doc}
+          tabs={tabs}
           chatId={chatId}
           touched={touched.has(doc.path)}
           back={part === "both" && !beside}
@@ -229,13 +237,18 @@ export function Workspace({
           <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 px-8 text-center">
             <Empty className="size-6 text-fg-4" strokeWidth={1.5} />
             <p className="max-w-[34ch] text-ui text-fg-3">
-              Pick a file to read or edit it. {modKey}+P finds one by name.
+              {room
+                ? `Files you open in this chat show up here. Other chats keep their own. ${modKey}+P finds one by name.`
+                : `Pick a file to read or edit it. ${modKey}+P finds one by name.`}
             </p>
+            {part === "doc" && !room && (
+              <Button size="sm" variant="secondary" onClick={() => void newNote()}>
+                <FilePlus2 /> New note
+              </Button>
+            )}
           </div>
         )
       )}
-      <CloseDialog />
-      {part !== "doc" && <ClashDialog />}
     </div>
   );
 }

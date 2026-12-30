@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { keptByMain } from "@/lib/windows";
 
 export type CursorLook = "bar" | "block" | "underline";
 export type RightClick = "menu" | "paste";
@@ -53,6 +54,6 @@ export const useTerminalLook = create<State>()(
             step === 0 ? TERMINAL_LOOK.size : Math.min(MAX_SIZE, Math.max(MIN_SIZE, s.size + step)),
         })),
     }),
-    { name: "zowncode.terminal", version: 1 },
+    { name: "zowncode.terminal", version: 1, storage: keptByMain() },
   ),
 );

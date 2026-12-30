@@ -472,7 +472,8 @@ fn could_be_full(e: &AppError) -> bool {
 
 pub fn wait_until(state: &AppState, chat: &Chat, e: &AppError) -> Option<i64> {
     let rules = rules(state);
-    if !rules.on || !rules.wait || e.kind == ErrorKind::Cancelled {
+    let planned = crate::planned::is_planned(state, &chat.id).is_some();
+    if !(rules.on && rules.wait || planned) || e.kind == ErrorKind::Cancelled {
         return None;
     }
     let own = name_of(state, &chat.model);
@@ -485,11 +486,39 @@ pub fn wait_until(state: &AppState, chat: &Chat, e: &AppError) -> Option<i64> {
             .and_then(|u| free_at(&u, &format!("{label} {}", m.model_id), now))
             .or_else(|| rests_until(m, now))
     };
-    options(state, &rules, &chat.model)
+    let others = if rules.on {
+        options(state, &rules, &chat.model)
+    } else {
+        Vec::new()
+    };
+    others
         .iter()
         .filter_map(|n| when(&n.model(), &n.info.label))
         .chain(when(&chat.model, &own))
         .min()
+}
+
+pub fn full_until(state: &AppState, model: &ModelRef, now: i64) -> Option<i64> {
+    let label = format!("{} {}", name_of(state, model), model.model_id);
+    plans::saved_usage(state, &model.provider_id)
+        .and_then(|u| free_at(&u, &label, now))
+        .or_else(|| rests_until(model, now))
+}
+
+fn soonest_reset(usage: &PlanUsage, now: i64) -> Option<i64> {
+    usage
+        .windows
+        .iter()
+        .filter_map(|w| w.resets_at)
+        .map(|s| s * 1000 + 60_000)
+        .filter(|at| *at > now)
+        .min()
+}
+
+pub fn next_reset(state: &AppState, model: &ModelRef, now: i64) -> Option<i64> {
+    full_until(state, model, now).or_else(|| {
+        plans::saved_usage(state, &model.provider_id).and_then(|u| soonest_reset(&u, now))
+    })
 }
 
 fn is_bare(b: &MessageBuilder) -> bool {

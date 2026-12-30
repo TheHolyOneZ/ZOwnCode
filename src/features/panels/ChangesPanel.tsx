@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  Check,
   FileCode2,
   FilePlus2,
   FolderGit2,
@@ -15,6 +16,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Portions } from "@/components/ui/portions";
 import { Tip } from "@/components/ui/tooltip";
+import { type ChangePart, partsOf } from "@/lib/changeParts";
 import { changedFiles, forgetChangedFiles, useChangeCount } from "@/lib/changes";
 import { cn } from "@/lib/cn";
 import { basename, dirname } from "@/lib/format";
@@ -24,19 +26,34 @@ import type { ChangedFile, ChangeHits, Chat, DiffLine } from "@/lib/types";
 import { useActiveChat, useChats } from "@/stores/chats";
 import { useChatCopies, useCopies } from "@/stores/copies";
 import { openInPanel } from "@/stores/files";
+import { isKept, stampOf, useReviewed } from "@/stores/reviewed";
 import { useUi } from "@/stores/ui";
 import { DiffView } from "../chat/parts/DiffView";
 import { Delta } from "../chat/parts/ToolCalls";
 import { LoadingRows, Placeholder } from "./bits";
 import { CommitCard, useCommits } from "./CommitCard";
 import { CopyCard } from "./CopyCard";
+import { ShareCard, useSharing } from "./ShareCard";
 
 export function ChangesPanel() {
   const chat = useActiveChat();
+  const [reading, setReading] = useState(false);
+  const tell = useUi((s) => s.setReading);
+  useEffect(() => tell("changes", reading), [reading, tell]);
+  useEffect(() => () => tell("changes", false), [tell]);
+  return <ChangesOf chat={chat} onReading={setReading} />;
+}
+
+export function ChangesOf({
+  chat,
+  onReading,
+}: {
+  chat: Chat | undefined;
+  onReading?: (on: boolean) => void;
+}) {
   const [shown, setShown] = useState<{ chatId: string; file: ChangedFile } | null>(null);
   const diffOf = shown && shown.chatId === chat?.id ? shown.file : null;
   const [query, setQuery] = useState("");
-  const setReading = useUi((s) => s.setReading);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: another chat starts with its list
   useEffect(() => {
@@ -44,8 +61,7 @@ export function ChangesPanel() {
     setQuery("");
   }, [chat?.id]);
   const reading = diffOf !== null;
-  useEffect(() => setReading("changes", reading), [reading, setReading]);
-  useEffect(() => () => setReading("changes", false), [setReading]);
+  useEffect(() => onReading?.(reading), [reading, onReading]);
 
   if (!chat)
     return (
@@ -131,6 +147,11 @@ function ChangesTab({
   const copies = useChatCopies(chatId);
   const [confirmAll, setConfirmAll] = useState(false);
   const repos = useCommits(chatId);
+  const reviewed = useReviewed((s) => s.byChat[chatId]);
+  const { repos: sharing, look } = useSharing(
+    chatId,
+    repos.reduce((n, r) => n + r.committed.length, 0),
+  );
   const committed = useMemo(() => new Set(repos.flatMap((r) => r.committed)), [repos]);
 
   useEffect(() => {
@@ -167,9 +188,11 @@ function ChangesTab({
   const removed = files.reduce((n, c) => n + c.removed, 0);
   const q = query.trim();
   const low = q.toLowerCase();
-  const listed = q
+  const matching = q
     ? files.filter((c) => c.display.toLowerCase().includes(low) || hits?.has(c.path))
     : files;
+  const seen = (c: ChangedFile) => Number(isKept(reviewed?.[c.path], c));
+  const listed = [...matching].sort((a, b) => seen(a) - seen(b));
 
   const revertAll = async () => {
     if (!confirmAll) return setConfirmAll(true);
@@ -259,6 +282,13 @@ function ChangesTab({
                     <span className="text-fg">{basename(c.display)}</span>
                     <span className="ml-1.5 text-2xs text-fg-4">{dirname(c.display)}</span>
                   </span>
+                  {isKept(reviewed?.[c.path], c) && (
+                    <Check
+                      aria-label="Looked at and kept"
+                      className="size-3.5 shrink-0 text-mint group-focus-within:invisible group-hover:invisible"
+                      strokeWidth={2.4}
+                    />
+                  )}
                   {committed.has(c.path) && (
                     <span className="shrink-0 text-2xs text-fg-4 group-focus-within:invisible group-hover:invisible">
                       Committed
@@ -290,6 +320,19 @@ function ChangesTab({
         <div className="mt-3 flex flex-col gap-2">
           {repos.map((r) => (
             <CommitCard key={r.root} chatId={chatId} repo={r} several={repos.length > 1} />
+          ))}
+        </div>
+      )}
+      {sharing.length > 0 && !["running", "waiting"].includes(chat.status) && (
+        <div className="mt-2 flex flex-col gap-2">
+          {sharing.map((r) => (
+            <ShareCard
+              key={r.root}
+              chatId={chatId}
+              repo={r}
+              several={sharing.length > 1}
+              onDone={look}
+            />
           ))}
         </div>
       )}
@@ -398,6 +441,46 @@ function DiffDetail({
       });
   }, [chatId, file.path, bump]);
 
+  const { keep, again } = useReviewed.getState();
+  const seen = useReviewed((s) => s.byChat[chatId]?.[file.path]);
+  const list = useMemo(() => partsOf(lines ?? []), [lines]);
+  const kept = useMemo(() => new Set(seen?.parts), [seen]);
+  const all = file.added + file.removed;
+  const whole = (parts: string[]) =>
+    list.length > 0 &&
+    list.reduce((n, p) => n + p.old.length + p.new.length, 0) >= all &&
+    list.every((p) => parts.includes(p.id))
+      ? stampOf(file)
+      : undefined;
+  const mark = (ids: string[]) => {
+    const parts = [...(seen?.parts ?? []), ...ids];
+    keep(chatId, file.path, parts, whole(parts));
+  };
+  const actions =
+    file.status === "modified"
+      ? {
+          list,
+          kept,
+          onKeep: (p: ChangePart) => mark([p.id]),
+          onAgain: (p: ChangePart) => again(chatId, file.path, p.id),
+          onUndo: (p: ChangePart) =>
+            void ipc
+              .undoChange(chatId, file.path, p.at, p.old, p.new)
+              .then(() => toast.success("Undone"))
+              .catch((e) => toast.error(errorMessage(e))),
+        }
+      : undefined;
+  const isDone = isKept(seen, file);
+  const keepFile = () => {
+    keep(
+      chatId,
+      file.path,
+      list.map((p) => p.id),
+      stampOf(file),
+    );
+    onBack();
+  };
+
   return (
     <div>
       <div className="flex h-9 items-center gap-1.5">
@@ -409,6 +492,13 @@ function DiffDetail({
           <span className="text-fg">{basename(file.display)}</span>
         </span>
         <Delta added={file.added} removed={file.removed} className="pr-1" />
+        {!isDone && (
+          <Tip label="These changes are fine. Marks the file and goes back to the list">
+            <Button size="xs" onClick={keepFile}>
+              <Check /> Keep all
+            </Button>
+          </Tip>
+        )}
         {file.status !== "deleted" && (
           <Tip label="Open this file">
             <Button
@@ -431,7 +521,7 @@ function DiffDetail({
             This file is back to how it was.
           </p>
         ) : (
-          <DiffView lines={lines} name={file.path} find={find} tall />
+          <DiffView lines={lines} name={file.path} find={find} tall parts={actions} />
         )}
       </div>
     </div>

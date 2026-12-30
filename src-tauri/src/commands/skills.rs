@@ -150,12 +150,15 @@ pub async fn install_skills(
         out.push(skill);
     }
     let _ = std::fs::remove_dir_all(state.data_dir.join("staging"));
+    crate::mcp::changed(crate::mcp::ALL);
     Ok(out)
 }
 
 #[tauri::command]
 pub fn set_skill_enabled(state: St<'_>, id: String, enabled: bool) -> AppResult<()> {
-    state.db.set_skill_enabled(&id, enabled)
+    state.db.set_skill_enabled(&id, enabled)?;
+    crate::mcp::changed(crate::mcp::ALL);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -165,7 +168,9 @@ pub fn delete_skill(state: St<'_>, id: String) -> AppResult<()> {
     if dir.starts_with(skills_dir(&state)) && dir.exists() {
         std::fs::remove_dir_all(dir)?;
     }
-    state.db.delete_skill(&id)
+    state.db.delete_skill(&id)?;
+    crate::mcp::changed(crate::mcp::ALL);
+    Ok(())
 }
 
 #[derive(Debug, Serialize, TS)]

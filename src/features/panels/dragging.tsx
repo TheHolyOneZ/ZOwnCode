@@ -1,8 +1,11 @@
+import { AppWindow, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { moved, type PanelId, type Side, type Target } from "@/lib/arrange";
 import { cn } from "@/lib/cn";
+import { inTauri } from "@/lib/platform";
 import { arrangementOf, useUi } from "@/stores/ui";
+import { type At, eject } from "@/stores/windows";
 import { useMeta } from "./meta";
 
 interface Box {
@@ -18,14 +21,38 @@ interface Drop {
   split: boolean;
 }
 
+export interface Pulled {
+  label: string;
+  icon: LucideIcon;
+  over: string | null;
+}
+
 interface Dragging {
   id: PanelId | null;
+  pulled: Pulled | null;
+  out: boolean;
   x: number;
   y: number;
   drop: Drop | null;
 }
 
-export const useDragging = create<Dragging>()(() => ({ id: null, x: 0, y: 0, drop: null }));
+export const useDragging = create<Dragging>()(() => ({
+  id: null,
+  pulled: null,
+  out: false,
+  x: 0,
+  y: 0,
+  drop: null,
+}));
+
+const AWAY = 6;
+const isOut = (e: PointerEvent) =>
+  inTauri &&
+  (e.clientX < -AWAY ||
+    e.clientY < -AWAY ||
+    e.clientX > window.innerWidth + AWAY ||
+    e.clientY > window.innerHeight + AWAY);
+const onScreen = (e: PointerEvent): At => ({ x: e.screenX, y: e.screenY });
 
 const EDGE = 96;
 const START = 6;
@@ -87,36 +114,35 @@ function findDrop(id: PanelId, x: number, y: number): Drop | null {
   return { to: { side, after: groups.length - 1 }, box, split: true };
 }
 
-export function startDrag(e: React.PointerEvent, id: PanelId) {
+function follow(
+  e: React.PointerEvent,
+  onMove: (m: PointerEvent, out: boolean) => void,
+  onDrop: (u: PointerEvent, out: boolean) => void,
+) {
   if (e.button !== 0) return;
   const from = { x: e.clientX, y: e.clientY };
   let on = false;
   const move = (m: PointerEvent) => {
     if (!on && Math.hypot(m.clientX - from.x, m.clientY - from.y) < START) return;
     on = true;
-    useDragging.setState({
-      id,
-      x: m.clientX,
-      y: m.clientY,
-      drop: findDrop(id, m.clientX, m.clientY),
-    });
+    onMove(m, isOut(m));
   };
-  const end = (drop: Drop | null) => {
+  const end = (u: PointerEvent | null) => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", stop);
     window.removeEventListener("keydown", key, true);
     if (!on) return;
-    useDragging.setState({ id: null, drop: null });
+    useDragging.setState({ id: null, pulled: null, out: false, drop: null });
     const quiet = (c: MouseEvent) => {
       c.stopPropagation();
       c.preventDefault();
     };
     window.addEventListener("click", quiet, { capture: true, once: true });
     setTimeout(() => window.removeEventListener("click", quiet, true), 60);
-    if (drop) useUi.getState().arrange((a) => moved(a, id, drop.to));
+    if (u) onDrop(u, isOut(u));
   };
-  const up = (u: PointerEvent) => end(on ? findDrop(id, u.clientX, u.clientY) : null);
+  const up = (u: PointerEvent) => end(u);
   const stop = () => end(null);
   const key = (k: KeyboardEvent) => {
     if (k.key !== "Escape" || !on) return;
@@ -130,18 +156,77 @@ export function startDrag(e: React.PointerEvent, id: PanelId) {
   window.addEventListener("keydown", key, true);
 }
 
+export function startDrag(e: React.PointerEvent, id: PanelId) {
+  follow(
+    e,
+    (m, out) =>
+      useDragging.setState({
+        id,
+        out,
+        x: m.clientX,
+        y: m.clientY,
+        drop: out ? null : findDrop(id, m.clientX, m.clientY),
+      }),
+    (u, out) => {
+      if (out && !useUi.getState().building) return void eject(id, onScreen(u));
+      const drop = findDrop(id, u.clientX, u.clientY);
+      if (drop) useUi.getState().arrange((a) => moved(a, id, drop.to));
+    },
+  );
+}
+
+export function startPull(
+  e: React.PointerEvent,
+  what: { label: string; icon: LucideIcon },
+  go: { out: (at: At) => void; onto?: (project: string) => void },
+) {
+  const under = (m: PointerEvent) =>
+    (go.onto &&
+      (document.elementFromPoint(m.clientX, m.clientY) as HTMLElement | null)?.closest<HTMLElement>(
+        "[data-onto-project]",
+      )?.dataset.ontoProject) ||
+    null;
+  follow(
+    e,
+    (m, out) =>
+      useDragging.setState({
+        pulled: { ...what, over: out ? null : under(m) },
+        out,
+        x: m.clientX,
+        y: m.clientY,
+      }),
+    (u, out) => {
+      if (out) return go.out(onScreen(u));
+      const project = under(u);
+      if (project) go.onto?.(project);
+    },
+  );
+}
+
 export function DragLayer() {
-  const { id, x, y, drop } = useDragging();
+  const { id, pulled, out, x, y, drop } = useDragging();
   const meta = useMeta();
   useEffect(() => {
-    if (!id) return;
+    if (!id && !pulled) return;
     document.body.style.setProperty("cursor", "grabbing", "important");
     return () => void document.body.style.removeProperty("cursor");
-  }, [id]);
-  if (!id) return null;
-  const { label, icon: Icon } = meta(id);
+  }, [id, pulled]);
+  const shown = id ? meta(id) : pulled;
+  if (!shown) return null;
+  const { label, icon: Icon } = shown;
   return (
-    <div aria-hidden className="fixed inset-0 z-50 cursor-grabbing">
+    <div
+      aria-hidden
+      className={cn("fixed inset-0 z-50 cursor-grabbing", !id && "pointer-events-none")}
+    >
+      {out && (
+        <div className="absolute inset-0 grid place-items-center rounded-(--radius-window) bg-[color-mix(in_oklab,var(--page)_40%,transparent)] shadow-[inset_0_0_0_2px_var(--iris)]">
+          <p className="glass-strong flex h-10 items-center gap-2.5 rounded-panel px-4 text-chat text-fg">
+            <AppWindow className="size-4 text-iris" strokeWidth={1.8} />
+            Let go to open {label} in its own window
+          </p>
+        </div>
+      )}
       {drop && (
         <div
           className={cn(

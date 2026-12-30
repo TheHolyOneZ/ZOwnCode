@@ -10,10 +10,13 @@ const EVERYWHERE: Keys = [
   ["Search and commands", [modKey, "K"]],
   ["Find in this chat", [modKey, "F"]],
   ["Find a file", [modKey, "P"]],
+  ["All projects", [modKey, "O"]],
+  ["What happened", [modKey, "H"]],
+  ["Open this chat in a new window", [modKey, "Shift", "O"]],
   ["Show or hide the chat list", [modKey, "B"]],
   ["Show or hide the panels", [modKey, "J"]],
   ["Next layout", [modKey, "Shift", "L"]],
-  ["Changes, terminal, files, editor, plan, limits, run", [modKey, "1–7"]],
+  ["Changes, terminal, files, editor, plan, limits, run, project editor, page", [modKey, "1–9"]],
   ["Terminal", [modKey, "`"]],
   ["Settings", [modKey, ","]],
   ["Go to the message box", [modKey, "L"]],
@@ -33,6 +36,9 @@ const EDITOR: Keys = [
   ["Save", [modKey, "S"]],
   ["Find and replace", [modKey, "F"]],
   ["Undo, redo", [modKey, "Z"]],
+  ["Go to where it's defined", ["F12"]],
+  ["All places it's used", ["Shift", "F12"]],
+  ["Back to where you were", ["Alt", "←"]],
 ];
 
 const big = isMac ? [modKey] : ["Ctrl", "Shift"];

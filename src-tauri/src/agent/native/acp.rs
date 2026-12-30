@@ -1638,7 +1638,14 @@ impl Run<'_, '_> {
         if let Some(id) = &owner {
             self.n.files_watched(id, &shown).await;
         }
-        let terminal = Arc::new(Terminal::spawn(&program, &args, &env, &cwd, limit)?);
+        let terminal = Arc::new(Terminal::spawn(
+            &program,
+            &args,
+            &env,
+            &cwd,
+            limit,
+            safebox::for_chat(self.n.state, self.n.chat).as_deref(),
+        )?);
         let id = format!("term_{}", crate::util::new_id().replace('-', ""));
         if let Some(call) = self.live.own_screens.remove("") {
             self.live.own_screens.insert(id.clone(), call);

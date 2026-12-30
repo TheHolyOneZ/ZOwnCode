@@ -58,6 +58,7 @@ function Inside({ id, r }: { id: PanelId; r: Rect }) {
         ),
       );
     case "editor":
+    case "project-editor":
       return list.map((i) =>
         bar(
           r,
@@ -67,6 +68,21 @@ function Inside({ id, r }: { id: PanelId; r: Rect }) {
           1.6,
           i % 5 === 0 ? 4 : 8,
         ),
+      );
+    case "page":
+      return (
+        <>
+          <rect
+            x={r.x + 4}
+            y={r.y + 4.5}
+            width={Math.max(4, r.w - 8)}
+            height={Math.max(3, Math.min(8, r.h - 9))}
+            rx={1.2}
+            fill="var(--line-3)"
+          />
+          {rows > 3 && bar(r, 16, wide * 0.55, "var(--iris)")}
+          {rows > 4 && bar(r, 20.4, wide * 0.8)}
+        </>
       );
     case "plan":
       return list.map((i) => (
@@ -166,7 +182,9 @@ export function LayoutThumb({ of: a, rail }: { of: Arrangement; rail?: boolean }
   };
   const width = (d: Dock) => {
     if (sides(d).length === 0) return 0;
-    const wants = d.groups.some((g) => g.active === "editor" || g.active === "terminal")
+    const wants = d.groups.some(
+      (g) => g.active === "editor" || g.active === "project-editor" || g.active === "terminal",
+    )
       ? d.wide
       : d.size;
     return Math.max(18, Math.min(56, wants / 11.5));

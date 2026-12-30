@@ -50,6 +50,14 @@ impl Approvals {
         }
     }
 
+    pub fn waiting(&self, call_id: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(call_id)
+            .is_some_and(|tx| !tx.is_closed())
+    }
+
     pub fn forget(&self, call_id: &str) {
         self.pending
             .lock()

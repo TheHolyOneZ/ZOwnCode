@@ -15,8 +15,17 @@ export const VOICE_KEYS = [modKey, "Shift", "M"];
 
 export const mb = (n: number) => `${Math.round(n / 1_000_000)} MB`;
 
-export function VoiceButton({ id, onToggle }: { id: string; onToggle: () => void }) {
+export function VoiceButton({
+  id,
+  invites,
+  onToggle,
+}: {
+  id: string;
+  invites: boolean;
+  onToggle: () => void;
+}) {
   const on = useSpeech((s) => s.phase !== "off" && s.key === id);
+  const asks = invites && !on;
   return (
     <Tip label={on ? "Stop listening" : "Talk instead of typing"} keys={VOICE_KEYS} side="top">
       <button
@@ -26,11 +35,16 @@ export function VoiceButton({ id, onToggle }: { id: string; onToggle: () => void
         onMouseDown={(e) => e.preventDefault()}
         onClick={onToggle}
         className={cn(
-          "grid size-7 shrink-0 place-items-center rounded-ctl transition-colors hover:bg-glass-2",
-          on ? "bg-glass-2 text-iris" : "text-fg-3 hover:text-fg",
+          "ml-1 flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-ctl text-ui font-medium transition-colors",
+          asks
+            ? "bg-iris/14 text-iris hover:bg-iris/22 @[520px]:px-2.5"
+            : on
+              ? "bg-iris/22 text-iris"
+              : "text-fg-3 hover:bg-glass-2 hover:text-fg",
         )}
       >
-        <Mic className="size-4" strokeWidth={1.8} />
+        <Mic className="size-4" strokeWidth={1.9} />
+        {asks && <span className="hidden @[520px]:inline">Speak</span>}
       </button>
     </Tip>
   );

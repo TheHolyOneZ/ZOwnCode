@@ -210,8 +210,8 @@ fn pull(window: &WebviewWindow, files: Vec<PathBuf>, done: Channel<bool>, say: S
     let _ = window.with_webview(move |page| {
         let page = page.inner();
         gtk::glib::idle_add_local_once(move || {
-            let ended = move |dropped| {
-                let _ = done.send(dropped);
+            let ended = move |nowhere| {
+                let _ = done.send(nowhere);
             };
             let _ = say.send(crate::desktop::pull::start(&page, &files, PICTURE, ended));
         });
@@ -220,8 +220,17 @@ fn pull(window: &WebviewWindow, files: Vec<PathBuf>, done: Channel<bool>, say: S
 
 #[cfg(not(target_os = "linux"))]
 fn pull(window: &WebviewWindow, files: Vec<PathBuf>, done: Channel<bool>, say: Started) {
-    let ended = move |result: drag::DragResult, _: drag::CursorPosition| {
-        let _ = done.send(matches!(result, drag::DragResult::Dropped));
+    let own = window.clone();
+    let ended = move |result: drag::DragResult, at: drag::CursorPosition| {
+        let outside = || {
+            let (at, size) = (own.outer_position().ok()?, own.outer_size().ok()?);
+            Some((
+                at.x..at.x + size.width as i32,
+                at.y..at.y + size.height as i32,
+            ))
+        };
+        let away = outside().is_some_and(|(x, y)| !x.contains(&at.x) || !y.contains(&at.y));
+        let _ = done.send(away && !matches!(result, drag::DragResult::Dropped));
     };
     let item = drag::DragItem::Files(files);
     let image = drag::Image::Raw(PICTURE.to_vec());

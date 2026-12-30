@@ -56,9 +56,9 @@ struct Note {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Ask {
-    question: String,
-    detail: String,
+pub(super) struct Ask {
+    pub question: String,
+    pub detail: String,
     whole: bool,
     answer: bool,
 }
@@ -87,7 +87,7 @@ fn changed(files: &[FileDiff]) -> String {
     }
 }
 
-fn ask(call: &ToolCall) -> Ask {
+pub(super) fn ask(call: &ToolCall) -> Ask {
     let plain = |question: &str, detail: String| {
         let detail = reveal(&detail).into_owned();
         Ask {
@@ -148,7 +148,7 @@ fn ask(call: &ToolCall) -> Ask {
     }
 }
 
-fn title_of(state: &AppState, chat_id: &str) -> String {
+pub(super) fn title_of(state: &AppState, chat_id: &str) -> String {
     state
         .db
         .get_chat(chat_id)
@@ -227,31 +227,39 @@ pub fn finished(app: &AppHandle, chat_id: &str, error: Option<&str>) {
         if state.runs.busy(&chat_id) || super::in_front(&app) {
             return;
         }
-        let workflow = state.db.workflow_run(&chat_id).ok().flatten();
-        let said = state.db.last_reply(&chat_id).ok().flatten();
-        let (what, body) = match (error, workflow.map(|w| (w.status, w.note))) {
-            (Some(e), _) => ("Stopped with an error", e),
-            (_, Some((WorkflowStatus::Waiting, _))) => {
-                ("Waiting for you to go on", said.unwrap_or_default())
-            }
-            (_, Some((WorkflowStatus::Failed, note))) => {
-                ("Stopped at a failed step", note.unwrap_or_default())
-            }
-            _ => ("Finished", said.unwrap_or_default()),
-        };
+        let (title, body) = ending(&state, &chat_id, error);
         show(
             &app,
             Note {
                 key: chat_key(&chat_id),
                 call_id: None,
-                title: format!("{}: {what}", title_of(&state, &chat_id)),
-                body: short(&plain_text(&body), BODY_CHARS / 2),
+                title,
+                body: short(&body, BODY_CHARS / 2),
                 buttons: Vec::new(),
                 stays: false,
                 chat_id,
             },
         );
     });
+}
+
+pub(super) fn ending(state: &AppState, chat_id: &str, error: Option<String>) -> (String, String) {
+    let workflow = state.db.workflow_run(chat_id).ok().flatten();
+    let said = state.db.last_reply(chat_id).ok().flatten();
+    let (what, body) = match (error, workflow.map(|w| (w.status, w.note))) {
+        (Some(e), _) => ("Stopped with an error", e),
+        (_, Some((WorkflowStatus::Waiting, _))) => {
+            ("Waiting for you to go on", said.unwrap_or_default())
+        }
+        (_, Some((WorkflowStatus::Failed, note))) => {
+            ("Stopped at a failed step", note.unwrap_or_default())
+        }
+        _ => ("Finished", said.unwrap_or_default()),
+    };
+    (
+        format!("{}: {what}", title_of(state, chat_id)),
+        plain_text(&body),
+    )
 }
 
 pub fn say(app: &AppHandle, title: &str, body: &str) {

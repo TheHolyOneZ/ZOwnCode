@@ -55,11 +55,43 @@ itself when it ends.
 <img src="docs/screenshots/changes.jpg" width="100%" alt="A finished chat about finding duplicate photos faster, with the changed Python code right in the reply. Next to it, the Changes tab shows the same file with added lines in green and removed lines in red.">
 </p>
 
-When you like the result, commit it right there. The model can write the message for you. The commit has
-your own Git name and isn't pushed anywhere.
+When you like the result, commit it right there. The model can write the message for you, and the commit has
+your own Git name. Push it or open a pull request when you want to. Nothing leaves your computer before that.
 
-Don't like it? Put single files back, or go back to an earlier message, with or without the file
+Don't like it? Undo single changes or whole files, or go back to an earlier message, with or without the file
 changes since then.
+
+### Knows what you point at
+
+Open your running app in the **Page** panel, click a button or a heading and type "make this bigger". The agent
+gets exactly that part of the page, with its component and file where the page tells. Click several things if they
+belong together.
+
+<p align="center">
+<img src="docs/screenshots/point.jpg" width="100%" alt="The page of a bakery with an orange frame around its heading. In the box below it stands: Shorter, on one line. And a bit warmer in color.">
+</p>
+
+### Lets models compete
+
+Give the same task to up to four models. Each one works in its own copy of the project. Look at the results side by
+side, keep the best one, and its changes go into your project.
+
+<p align="center">
+<img src="docs/screenshots/compare.jpg" width="100%" alt="Claude Opus 5.6 and GPT-6.2 Sol side by side on the same task, each with its code, time, tokens and a Keep button. At the bottom, a field to tell both something.">
+</p>
+
+### Works while you're away
+
+**Planned tasks** start by themselves: every night, on Mondays, every two hours, or as soon as your limit resets. In
+the morning, **What happened** (<kbd>Ctrl</kbd> <kbd>H</kbd>) shows what got done in all your projects.
+
+<p align="center">
+<img src="docs/screenshots/planned.jpg" width="100%" alt="Planned tasks: one goes on once the limit resets, one runs the tests every night at 3, one sums up yesterday's changes from Monday to Friday.">
+</p>
+
+If an agent needs an answer and you aren't at the computer, your phone can ring, and you allow or deny right in the
+notification. This uses the free [ntfy](https://ntfy.sh) app or your own ntfy server, and it's off until you set it
+up under **Settings > Phone**. With ntfy.sh, that server can read the messages it passes on.
 
 ### Has the editor, the page and the terminal beside it
 
@@ -67,7 +99,11 @@ Every file can be opened next to the chat, in a small editor with tabs, search a
 Markdown and images. It isn't tied to the project: folders the agent used elsewhere are suggested, and you
 can type any path. If the agent changes a file you're editing, you're asked before anything is overwritten.
 Drag files to move them, drop files from your computer into a folder, or drag them out into other apps.
-Music and videos play there too.
+Music and videos play there too, and **New note** makes it a notepad. Hold <kbd>Ctrl</kbd> and click a name to jump
+to where it's defined.
+
+There's a second one, the **Project editor**. It only has the files you opened in this chat, and every chat
+keeps its own.
 
 HTML files have a live view, next to the code or on its own. It works like a small web server on your
 computer: CSS, JavaScript, images and links load as they would online, the page follows while you type, and
@@ -84,6 +120,25 @@ in its output with <kbd>Ctrl</kbd> and a click. Servers the agent starts keep ru
 <img src="docs/screenshots/terminal.jpg" width="100%" alt="The Terminal layout: the chat above, and below it a split terminal with a dev server on the left and passed tests on the right.">
 </p>
 
+### Stays tidy with a hundred projects
+
+The sidebar only shows the projects you're working with. The others step aside after a few days and come back
+when you open them. **All projects** (<kbd>Ctrl</kbd> <kbd>O</kbd>) has every one of them on one page, and the
+ones you use most are the biggest. Type a few letters to find one, or select many and pin, put away or remove
+them together.
+
+<p align="center">
+<img src="docs/screenshots/projects.jpg" width="100%" alt="All projects on one page: 30 names from A to Z, the ones used most in big letters.">
+</p>
+
+To bring in a whole folder of projects, drop it on the sidebar. ZOwnCode looks through it and lets you choose.
+
+### Opens as many windows as you need
+
+Pull a chat, a project, a file or a panel out of the app, and it gets its own window. Work on two chats side by
+side, or put the editor on your second screen. All of them stay in step: what you type or change in one is there
+in the others.
+
 ### Asks first, if you want it to
 
 Every chat has one of three levels:
@@ -97,6 +152,10 @@ Every chat has one of three levels:
 Press "Always allow" for commands you trust, such as `npm test`, and they stop asking in that project.
 Commands that can do real harm, like `sudo` or `git reset --hard`, still ask in Full auto. Only Native
 mode and other coding agents run them there without a question.
+
+On Linux and macOS you can also keep Full auto in the project. Commands then only write there, in temporary folders
+and in the usual caches. That protects from accidents, but it isn't a prison for harmful programs, and commands can
+still read your other files.
 
 ### Plans before it builds
 
@@ -233,6 +292,7 @@ fonts and sizes, and sharper or rounder corners. You can switch the movement off
 - **Own copy.** Let a chat work in a separate copy of a Git project, on its own branch. Several agents
   can then work on one project without getting in each other's way. Take the changes over when you're
   happy.
+- **Chats from the terminal.** Go on with a chat you started in Claude Code or Codex. The original stays as it is.
 - **Workflows.** One request, several steps, such as "Plan, build, test, review" or "Fix until tests
   pass". Each step can use another model. Five are built in, and you can make your own.
 - **Helpers.** The agent can send up to four smaller agents to look things up at the same time.
@@ -250,7 +310,7 @@ fonts and sizes, and sharper or rounder corners. You can switch the movement off
 <br>
 
 - **Skills and kits.** Teach the agent a task. Import skills from GitHub, a folder or a zip file, or add
-  a ready-made kit, for example for React and TypeScript or for office files.
+  a ready-made kit, for example for React and TypeScript or for office files. They work in Native mode too.
 - **MCP servers**, on your computer or remote ones with a sign-in in the browser. Added once, they work
   with every model, also in Native mode and in chats that are already working.
 - **Voice input.** Talk instead of typing. It runs on your computer, so nothing you say leaves it, and
@@ -258,7 +318,7 @@ fonts and sizes, and sharper or rounder corners. You can switch the movement off
 - **Web search** through your model's provider, Brave, Tavily, Exa, Ollama or your own SearXNG.
 - **Other coding agents** through the [Agent Client Protocol](https://agentclientprotocol.com), among
   them Gemini CLI, GitHub Copilot, OpenCode and goose. Add them under **Settings > Agents**.
-- **Slash commands.** `/review`, `/init`, `/compact`, `/context`, `/image`, `/export` and more. Your own
+- **Slash commands.** `/review`, `/later`, `/init`, `/compact`, `/context`, `/image`, `/export` and more. Your own
   commands and skills from `.claude` show up there too.
 
 </details>
@@ -272,7 +332,7 @@ fonts and sizes, and sharper or rounder corners. You can switch the movement off
   chats are working or need you.
 - Notifications when a chat needs you or is done. On Linux and Windows you can allow or deny a short
   command right in the notification.
-- The computer stays awake while an agent works.
+- The computer stays awake while an agent works, and for planned tasks if you want.
 - `zowncode .` opens a folder from the terminal, and `zowncode src/main.rs "explain this"` starts a chat
   about a file.
 - "Open in ZOwnCode" in the right-click menu of folders, on Windows and in most Linux file managers.
@@ -307,7 +367,7 @@ To update, download the new version and install it over the old one. Your chats 
 use [ZLauncher](https://zsync.eu/zlauncher/), it does that for you.
 
 > [!NOTE]
-> ZOwnCode is at version 0.1.3. It's developed and used on Linux. The Windows version has barely been
+> ZOwnCode is at version 0.2.0. It's developed and used on Linux. The Windows version has barely been
 > tested, and the macOS version is a beta that has barely been tested either. If something breaks,
 > please [open an issue](https://github.com/TheHolyOneZ/ZOwnCode/issues).
 
@@ -348,9 +408,11 @@ On macOS, use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd>. The full list is under
 | <kbd>Ctrl</kbd> <kbd>K</kbd> | Search chats and run commands |
 | <kbd>Ctrl</kbd> <kbd>F</kbd> | Find in this chat, or in the open file |
 | <kbd>Ctrl</kbd> <kbd>P</kbd> | Go to a file |
+| <kbd>Ctrl</kbd> <kbd>O</kbd> | All projects |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>O</kbd> | Open this chat in a new window |
 | <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the open file |
 | <kbd>Ctrl</kbd> <kbd>B</kbd> / <kbd>Ctrl</kbd> <kbd>J</kbd> | Show or hide the chat list / the panels |
-| <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>7</kbd> | Changes, Terminal, Files, Editor, Plan, Limits, Run |
+| <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>8</kbd> | Changes, Terminal, Files, Editor, Plan, Limits, Run, Project editor |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> | Next layout |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>M</kbd> | Talk instead of typing |
 | <kbd>Ctrl</kbd> <kbd>,</kbd> | Settings |

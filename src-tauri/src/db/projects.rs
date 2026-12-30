@@ -12,6 +12,9 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Project> {
         instructions: r.get("instructions")?,
         icon: r.get("icon")?,
         cover_at: r.get("cover_at")?,
+        pinned: r.get("pinned")?,
+        last_opened: r.get("last_opened")?,
+        away_at: r.get("away_at")?,
     })
 }
 
@@ -41,10 +44,9 @@ impl Db {
     }
 
     pub fn insert_project(&self, p: &Project) -> AppResult<()> {
-        let now = now_ms();
         self.conn().execute(
             "INSERT INTO projects(id, name, path, hue, instructions, icon, created_at, last_opened)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             (
                 &p.id,
                 &p.name,
@@ -52,7 +54,8 @@ impl Db {
                 p.hue,
                 &p.instructions,
                 &p.icon,
-                now,
+                now_ms(),
+                p.last_opened,
             ),
         )?;
         Ok(())
@@ -60,8 +63,17 @@ impl Db {
 
     pub fn update_project(&self, p: &Project) -> AppResult<()> {
         self.conn().execute(
-            "UPDATE projects SET name = ?2, hue = ?3, instructions = ?4, icon = ?5 WHERE id = ?1",
-            (&p.id, &p.name, p.hue, &p.instructions, &p.icon),
+            "UPDATE projects SET name = ?2, hue = ?3, instructions = ?4, icon = ?5, pinned = ?6, away_at = ?7
+             WHERE id = ?1",
+            (
+                &p.id,
+                &p.name,
+                p.hue,
+                &p.instructions,
+                &p.icon,
+                p.pinned,
+                p.away_at,
+            ),
         )?;
         Ok(())
     }

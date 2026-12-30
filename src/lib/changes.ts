@@ -8,22 +8,22 @@ const PAUSE_MS = 1500;
 export function useChangeCount(chatId: string | undefined): string {
   const n = useChats((s) => (chatId ? (s.changes[chatId] ?? 0) : 0));
   const calm = useCalm(n, PAUSE_MS);
-  return `${chatId} ${calm}`;
+  const live = useChats((s) => s.chats.find((c) => c.id === chatId)?.status === "running");
+  const turns = useChats((s) => (chatId ? (s.messages[chatId]?.length ?? 0) : 0));
+  return `${chatId} ${calm} ${turns} ${live}`;
 }
 
-let last: { key: string; list: Promise<ChangedFile[]> } | undefined;
+const MOST = 8;
+const known = new Map<string, Promise<ChangedFile[]>>();
 
 export function changedFiles(chatId: string, key: string): Promise<ChangedFile[]> {
-  if (last?.key === key) return last.list;
+  const old = known.get(key);
+  if (old) return old;
   const list = ipc.listChanges(chatId);
-  const mine = { key, list };
-  last = mine;
-  list.catch(() => {
-    if (last === mine) last = undefined;
-  });
+  known.set(key, list);
+  if (known.size > MOST) known.delete(known.keys().next().value as string);
+  list.catch(() => known.delete(key));
   return list;
 }
 
-export const forgetChangedFiles = () => {
-  last = undefined;
-};
+export const forgetChangedFiles = () => known.clear();

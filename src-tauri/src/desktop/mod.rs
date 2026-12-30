@@ -4,10 +4,11 @@ mod bus;
 pub mod entries;
 pub mod notify;
 pub mod open;
+pub mod phone;
 #[cfg(target_os = "linux")]
 pub mod pull;
 pub mod shortcut;
-mod speed;
+pub mod speed;
 pub mod tray;
 
 use std::path::{Path, PathBuf};
@@ -24,6 +25,9 @@ use crate::events::AgentEvent;
 use crate::state::AppState;
 
 pub const CHANGED: &str = "desktop://changed";
+pub const MAIN: &str = "main";
+pub const OTHER: &str = "w-";
+const GONE: &str = "window://gone";
 const KEY: &str = "desktop";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -78,8 +82,12 @@ pub struct Desktop {
     pub tray: tray::Tray,
     pub shortcut: shortcut::Slot,
     pub awake: awake::Awake,
+    pub phone: phone::Phone,
+    pub planned: AtomicUsize,
+    pub planned_awake: AtomicBool,
     later: AtomicUsize,
     told: AtomicBool,
+    stepped_back: AtomicBool,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -157,12 +165,44 @@ pub fn changed(app: &AppHandle) {
 }
 
 pub fn in_front(app: &AppHandle) -> bool {
-    app.get_webview_window("main")
-        .is_some_and(|w| w.is_focused().unwrap_or(false))
+    app.webview_windows()
+        .values()
+        .any(|w| w.is_focused().unwrap_or(false))
+}
+
+fn others(app: &AppHandle, but: &str) -> usize {
+    app.webview_windows()
+        .keys()
+        .filter(|l| l.starts_with(OTHER) && *l != but)
+        .count()
+}
+
+pub fn others_open(app: &AppHandle) -> bool {
+    if others(app, "") == 0 {
+        return false;
+    }
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.hide();
+    }
+    if let Some(desktop) = app.try_state::<Desktop>() {
+        desktop.stepped_back.store(true, Ordering::Relaxed);
+    }
+    true
+}
+
+pub fn one_less(app: &AppHandle, label: &str) {
+    let _ = app.emit(GONE, label);
+    let Some(desktop) = app.try_state::<Desktop>() else {
+        return;
+    };
+    let alone = others(app, label) == 0 && desktop.stepped_back.load(Ordering::Relaxed);
+    if alone && !keeps_running(app) {
+        app.exit(0);
+    }
 }
 
 pub fn show(app: &AppHandle, token: Option<&str>) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(MAIN) else {
         return;
     };
     #[cfg(target_os = "linux")]
@@ -171,6 +211,9 @@ pub fn show(app: &AppHandle, token: Option<&str>) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = token;
+    if let Some(desktop) = app.try_state::<Desktop>() {
+        desktop.stepped_back.store(false, Ordering::Relaxed);
+    }
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -203,7 +246,7 @@ fn use_token(app: &AppHandle, token: &str) {
 }
 
 fn put_away(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(MAIN) else {
         return;
     };
     if app.state::<Desktop>().tray.shown() || cfg!(target_os = "macos") {
@@ -230,17 +273,20 @@ pub fn keeps_running(app: &AppHandle) -> bool {
     };
     let working = state.runs.active().len() + crate::agent::native::parked();
     let later = desktop.later();
+    let planned = desktop.planned.load(Ordering::Relaxed);
     let keep = match desktop.settings().on_close {
         OnClose::Quit => false,
-        OnClose::WhileWorking => working + later > 0,
+        OnClose::WhileWorking => working + later + planned > 0,
         OnClose::Always => true,
     };
     if !keep {
         return false;
     }
     put_away(app);
-    if working + later > 0 && !desktop.told.swap(true, Ordering::Relaxed) {
+    if working + later + planned > 0 && !desktop.told.swap(true, Ordering::Relaxed) {
         let chats = match (working, later) {
+            (0, 0) if planned == 1 => "1 planned task is waiting for its time.".to_string(),
+            (0, 0) => format!("{planned} planned tasks are waiting for their time."),
             (0, 1) => "1 chat goes on later.".to_string(),
             (0, n) => format!("{n} chats go on later."),
             (1, _) => "1 chat is still working.".to_string(),
@@ -270,8 +316,10 @@ pub fn watch(app: &AppHandle, event: &AgentEvent) {
         AgentEvent::ToolUpdated { chat_id, call, .. } => {
             if call.status == ToolStatus::PendingApproval {
                 notify::wants_you(app, chat_id, call);
+                phone::asks(app, chat_id, call);
             } else {
                 desktop.shown.close(&call.id);
+                phone::settled(app, &call.id);
             }
         }
         AgentEvent::RunStarted { chat_id, .. } | AgentEvent::RunContinued { chat_id, .. } => {
@@ -279,8 +327,16 @@ pub fn watch(app: &AppHandle, event: &AgentEvent) {
             desktop.tray.poke();
             desktop.awake.poke();
         }
-        AgentEvent::RunFinished { chat_id, error, .. } => {
+        AgentEvent::RunFinished {
+            chat_id,
+            error,
+            later,
+            ..
+        } => {
             notify::finished(app, chat_id, error.as_deref());
+            if later.is_none() {
+                phone::done(app, chat_id, error.as_deref());
+            }
             desktop.tray.poke();
             desktop.awake.poke();
         }
@@ -304,11 +360,12 @@ pub fn start(app: &AppHandle, state: &AppState) {
     let desktop = app.state::<Desktop>();
     let keys = settings.shortcut.clone();
     *held(&desktop.settings) = settings;
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(MAIN) {
         speed::match_the_display(&window);
     }
     tray::follow(app);
     awake::follow(app);
+    phone::start(app, state);
     if keys.is_some() {
         shortcut::apply(app, &desktop.shortcut, keys.as_deref());
     }

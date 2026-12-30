@@ -34,14 +34,7 @@ impl Setup {
         let projects: Vec<Project> = state.db.projects_for(chat);
         let mut roots = chat_roots(&projects);
         let kit = state.db.active_tools(&chat.id, &chat.project_ids);
-        let skills: Vec<(String, String)> = state
-            .db
-            .list_skills()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| (s.enabled || kit.skills.contains(&s.id)) && !kit.dropped.contains(&s.id))
-            .map(|s| (s.name, s.description))
-            .collect();
+        let skills = crate::skills::for_chat(&state.db, chat);
         if !skills.is_empty()
             && let Ok(dir) = dunce::canonicalize(state.data_dir.join("skills"))
         {
@@ -72,7 +65,15 @@ impl Setup {
         let search = tools::websearch::Source::find(state, &main.cfg, &chat.model.model_id);
         let mut setup = Self {
             memories: tools::memory::prompt_lines(&state.db, &projects),
-            own_copy: crate::worktrees::prompt_note(state, chat),
+            own_copy: [
+                crate::worktrees::prompt_note(state, chat),
+                crate::planned::prompt_note(state, chat),
+                tools::safebox::for_chat(state, chat)
+                    .map(|_| tools::safebox::SafeBox::note().to_string()),
+            ]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| format!("{a}\n\n{b}")),
             searches: search.is_some(),
             pictures: crate::media::usual(state, crate::domain::MediaKind::Image, false).is_some(),
             search,

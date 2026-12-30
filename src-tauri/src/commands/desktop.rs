@@ -5,6 +5,7 @@ use ts_rs::TS;
 use super::St;
 use crate::desktop::entries::{self, CommandState, FolderMenuState};
 use crate::desktop::open::GoTo;
+use crate::desktop::phone::{self, PhoneChange, PhoneState};
 use crate::desktop::shortcut::{self, ShortcutState};
 use crate::desktop::{self, Desktop, DesktopSettings};
 use crate::error::{AppError, AppResult};
@@ -76,4 +77,29 @@ pub fn set_folder_menu(app: AppHandle, on: bool) -> AppResult<DesktopState> {
 #[tauri::command]
 pub fn take_requests(desktop: tauri::State<'_, Desktop>) -> Vec<GoTo> {
     desktop.take_requests()
+}
+
+#[tauri::command(async)]
+pub fn phone_state(app: AppHandle) -> PhoneState {
+    phone::read(&app)
+}
+
+#[tauri::command(async)]
+pub fn change_phone(app: AppHandle, change: PhoneChange) -> AppResult<PhoneState> {
+    phone::change(&app, change)
+}
+
+#[tauri::command(async)]
+pub fn new_phone_code(app: AppHandle) -> AppResult<PhoneState> {
+    phone::new_code(&app)
+}
+
+#[tauri::command]
+pub async fn test_phone(app: AppHandle) -> AppResult<()> {
+    phone::test(&app).await
+}
+
+#[tauri::command]
+pub fn phone_here(app: AppHandle) {
+    phone::here(&app);
 }

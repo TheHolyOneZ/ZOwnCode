@@ -6,11 +6,14 @@ import { errorMessage, fileIpc } from "@/lib/ipc";
 import { nameOf, parentOf } from "@/lib/paths";
 import { inTauri } from "@/lib/platform";
 import type { Clash, Placed } from "@/lib/types";
+import { useChats } from "@/stores/chats";
 import { useFiles } from "@/stores/files";
 import { useUi } from "@/stores/ui";
+import { openFileWindow, openProjectWindow } from "@/stores/windows";
+import { addFolders } from "../projects/adding";
 import { mentionFiles } from "./mention";
 
-export type Over = { kind: "folder"; path: string } | { kind: "chat" };
+export type Over = { kind: "folder"; path: string } | { kind: "projects" } | { kind: "chat" };
 
 interface Waiting {
   paths: string[];
@@ -43,6 +46,7 @@ function under(x: number, y: number): { over: Over; el: HTMLElement | null } {
   const folder = el?.closest<HTMLElement>("[data-drop-folder]");
   if (folder?.dataset.dropFolder)
     return { over: { kind: "folder", path: folder.dataset.dropFolder }, el: folder };
+  if (el?.closest("[data-drop-projects]")) return { over: { kind: "projects" }, el: null };
   return { over: { kind: "chat" }, el: null };
 }
 
@@ -119,7 +123,8 @@ function drop(paths: string[], x: number, y: number) {
   if (over.kind === "folder") {
     if (inside && paths.every((p) => parentOf(p) === over.path)) return;
     void placeIn({ paths, folder: over.path, moves: !!inside }, "ask");
-  } else if (inside) mentionFiles(inside);
+  } else if (over.kind === "projects") void addFolders(paths);
+  else if (inside) mentionFiles(inside);
   else window.dispatchEvent(new CustomEvent(DROPPED, { detail: paths }));
 }
 
@@ -144,7 +149,13 @@ export function startCarry() {
 let carried = false;
 export const wasCarried = () => carried;
 
-export function carryFrom(e: React.MouseEvent, path: string) {
+export async function lift(path: string, dir: boolean) {
+  if (!dir) return void openFileWindow(path);
+  const project = await useChats.getState().addProject(path);
+  if (project) await openProjectWindow(project.id);
+}
+
+export function carryFrom(e: React.MouseEvent, path: string, dir = false) {
   carried = false;
   if (e.button !== 0 || !inTauri) return;
   const from = { x: e.clientX, y: e.clientY };
@@ -164,7 +175,10 @@ export function carryFrom(e: React.MouseEvent, path: string) {
         useCarry.setState({ inside: null, over: null });
         useFiles.getState().touch();
       }, 120);
-    done.onmessage = over;
+    done.onmessage = (nowhere) => {
+      over();
+      if (nowhere) void lift(path, dir);
+    };
     fileIpc.dragOut([path], done).catch((err) => {
       over();
       toast.error(errorMessage(err));

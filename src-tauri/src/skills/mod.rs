@@ -196,6 +196,16 @@ fn candidate(dir: &Path, installed: &[String]) -> SkillCandidate {
     }
 }
 
+pub fn for_chat(db: &crate::db::Db, chat: &crate::domain::Chat) -> Vec<(String, String)> {
+    let kit = db.active_tools(&chat.id, &chat.project_ids);
+    db.list_skills()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| (s.enabled || kit.skills.contains(&s.id)) && !kit.dropped.contains(&s.id))
+        .map(|s| (s.name, s.description))
+        .collect()
+}
+
 pub fn claude_roots(project_paths: &[String]) -> Vec<(PathBuf, usize)> {
     let mut roots = Vec::new();
     let home =

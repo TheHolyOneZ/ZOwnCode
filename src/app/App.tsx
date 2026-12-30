@@ -7,23 +7,23 @@ import { BackgroundFx } from "@/components/effects/BackgroundFx";
 import { Signal } from "@/components/effects/Signal";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatStage } from "@/features/chat/ChatStage";
-import { startCarry } from "@/features/files/carry";
+import { useFromTerminal } from "@/features/chat/fromTerminal";
+import { useCarry } from "@/features/files/carry";
+import { useAdding } from "@/features/projects/adding";
 import { Sidebar, SidebarLine } from "@/features/sidebar/Sidebar";
 import { Titlebar } from "@/features/titlebar/Titlebar";
 import { useEditing } from "@/features/widgets/editing";
 import { MIN_CHAT } from "@/lib/arrange";
 import { cn } from "@/lib/cn";
+import { ipc } from "@/lib/ipc";
 import { lazyView, preloadViews } from "@/lib/lazyView";
-import { useChats } from "@/stores/chats";
-import { followDesktop } from "@/stores/desktop";
-import { startLater } from "@/stores/later";
-import { useLimits } from "@/stores/limits";
-import { useLocal } from "@/stores/local";
-import { useMedia } from "@/stores/media";
-import { usePlan } from "@/stores/plan";
+import { IS_MAIN } from "@/lib/windows";
+import { useActiveChat, useChats } from "@/stores/chats";
+import { useFiles } from "@/stores/files";
+import { usePlanned } from "@/stores/planned";
 import { useArrangement, useFit, useUi } from "@/stores/ui";
-import { useUsage } from "@/stores/usage";
 import { useGlobalShortcuts } from "./shortcuts";
+import { useBoot } from "./useBoot";
 import { useLook } from "./useLook";
 
 const MemoriesView = lazyView(() => import("@/features/memories/MemoriesView"), "MemoriesView");
@@ -32,6 +32,15 @@ const WidgetDialog = lazyView(() => import("@/features/widgets/WidgetDialog"), "
 const SkillsView = lazyView(() => import("@/features/skills/SkillsView"), "SkillsView");
 const ModelsView = lazyView(() => import("@/features/models/ModelsView"), "ModelsView");
 const StatsView = lazyView(() => import("@/features/stats/StatsView"), "StatsView");
+const ProjectsView = lazyView(() => import("@/features/projects/ProjectsView"), "ProjectsView");
+const CloseDialog = lazyView(() => import("@/features/files/DocView"), "CloseDialog");
+const ClashDialog = lazyView(() => import("@/features/files/ClashDialog"), "ClashDialog");
+const AddFolders = lazyView(() => import("@/features/projects/AddFolders"), "AddFolders");
+const CompareView = lazyView(() => import("@/features/compare/CompareView"), "CompareView");
+const NewsView = lazyView(() => import("@/features/news/NewsView"), "NewsView");
+const PlannedView = lazyView(() => import("@/features/planned/PlannedView"), "PlannedView");
+const PlanForm = lazyView(() => import("@/features/planned/PlanForm"), "PlanForm");
+const TerminalChats = lazyView(() => import("@/features/chat/TerminalChats"), "TerminalChats");
 const ProjectView = lazyView(() => import("@/features/projects/ProjectView"), "ProjectView");
 const Dock = lazyView(() => import("@/features/panels/Dock"), "Dock");
 const BigPanel = lazyView(() => import("@/features/panels/Dock"), "BigPanel");
@@ -72,55 +81,23 @@ export function App() {
   const paletteOpen = useUi((s) => s.paletteOpen);
   const building = useUi((x) => !!x.building);
   const editing = useEditing((x) => x.open);
+  const adding = useAdding((x) => !!x.looks);
+  const fromTerminal = useFromTerminal((s) => s.open);
+  const planning = usePlanned((s) => s.form !== null);
+  const closing = useFiles((x) => !!x.closing);
+  const clash = useCarry((x) => !!x.clash);
   const settingsOpen = useUi((s) => s.settingsOpen);
   const blank = useChats((s) => s.activeChatId === null) && view === "chat";
   const still = useUi((s) => s.stillPages) && !blank;
   useGlobalShortcuts();
+  useBoot();
+  const title = useActiveChat()?.title;
+  useEffect(() => {
+    if (!IS_MAIN) void ipc.setWindowTitle(title ?? "ZOwnCode").catch(() => {});
+  }, [title]);
   useEffect(() => preloadViews(), []);
 
   const theme = useLook();
-
-  useEffect(() => {
-    const onMenu = (e: MouseEvent) => {
-      if (e.defaultPrevented || (import.meta.env.DEV && e.shiftKey)) return;
-      const t = e.target as HTMLElement | null;
-      if (t?.closest("input, textarea, [contenteditable='true']")) return;
-      if (window.getSelection()?.toString().trim()) return;
-      e.preventDefault();
-    };
-    window.addEventListener("contextmenu", onMenu);
-    return () => window.removeEventListener("contextmenu", onMenu);
-  }, []);
-
-  useEffect(() => {
-    useChats
-      .getState()
-      .hydrate()
-      .then(followDesktop)
-      .catch((e) => console.error("hydrate failed", e));
-    void useLocal.getState().start();
-    useMedia.getState().start();
-    startLater();
-    startCarry();
-    void useUsage.getState().loadPrices();
-  }, []);
-
-  useEffect(() => {
-    void usePlan.getState().load();
-    void useLimits.getState().load();
-    let last = Date.now();
-    const check = () => {
-      if (document.visibilityState !== "visible" || Date.now() - last < 4 * 60_000) return;
-      last = Date.now();
-      void usePlan.getState().refreshUsage();
-    };
-    const timer = setInterval(check, 60_000);
-    window.addEventListener("focus", check);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", check);
-    };
-  }, []);
 
   return (
     <LazyMotion features={motionFeatures} strict>
@@ -168,6 +145,10 @@ export function App() {
                         {view === "models" && <ModelsView />}
                         {view === "stats" && <StatsView />}
                         {view === "project" && <ProjectView />}
+                        {view === "projects" && <ProjectsView />}
+                        {view === "compare" && <CompareView />}
+                        {view === "news" && <NewsView />}
+                        {view === "planned" && <PlannedView />}
                       </Suspense>
                     </CrashGuard>
                   </main>
@@ -203,6 +184,21 @@ export function App() {
           </Suspense>
           <OnceOpened open={editing}>
             <WidgetDialog />
+          </OnceOpened>
+          <OnceOpened open={closing}>
+            <CloseDialog />
+          </OnceOpened>
+          <OnceOpened open={clash}>
+            <ClashDialog />
+          </OnceOpened>
+          <OnceOpened open={adding}>
+            <AddFolders />
+          </OnceOpened>
+          <OnceOpened open={planning}>
+            <PlanForm />
+          </OnceOpened>
+          <OnceOpened open={fromTerminal}>
+            <TerminalChats />
           </OnceOpened>
           <OnceOpened open={paletteOpen}>
             <CommandPalette />

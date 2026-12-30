@@ -1,6 +1,8 @@
 import { Command } from "cmdk";
 import {
+  AppWindow,
   Brain,
+  CalendarClock,
   ChartNoAxesColumn,
   Download,
   FolderPlus,
@@ -10,6 +12,7 @@ import {
   ImagePlus,
   LayoutDashboard,
   MessageSquare,
+  Newspaper,
   PanelLeft,
   PanelRight,
   Plus,
@@ -17,13 +20,16 @@ import {
   Settings,
   Shrink,
   Sparkles,
+  SquareTerminal,
   SunMoon,
   TextSearch,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd, Shortcut } from "@/components/ui/kbd";
+import { showTerminalChats } from "@/features/chat/fromTerminal";
 import { useMeta } from "@/features/panels/meta";
+import { addFolders } from "@/features/projects/adding";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { PANELS, PRESETS, WIDGETS } from "@/lib/arrange";
 import { exportChat } from "@/lib/exportChat";
@@ -33,7 +39,9 @@ import { THEMES } from "@/lib/themes";
 import type { SearchHit } from "@/lib/types";
 import { useChats } from "@/stores/chats";
 import { openStudio } from "@/stores/media";
+import { planTask } from "@/stores/planned";
 import { useUi } from "@/stores/ui";
+import { openEmpty, openHere } from "@/stores/windows";
 import { requestFind } from "../chat/FindBar";
 import { compactNow, requestOpen } from "../composer/commands";
 import { ProviderMark } from "../composer/ProviderMark";
@@ -78,7 +86,7 @@ function Palette({ close }: { close: () => void }) {
   const projects = useChats((s) => s.projects);
   const models = useChats((s) => s.models);
   const activeChatId = useChats((s) => s.activeChatId);
-  const { selectChat, newChat, addProject, setDefaultModel } = useChats.getState();
+  const { selectChat, newChat, setDefaultModel } = useChats.getState();
 
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -149,8 +157,48 @@ function Palette({ close }: { close: () => void }) {
             <PanelRight /> Show or hide the panels{" "}
             <Shortcut keys={[modKey, "J"]} className="ml-auto" />
           </Command.Item>
-          <Command.Item className={itemCls} onSelect={run(() => void addProject())}>
-            <FolderPlus /> Add project folder
+          <Command.Item className={itemCls} onSelect={run(() => void openEmpty())}>
+            <AppWindow /> New window
+          </Command.Item>
+          <Command.Item className={itemCls} onSelect={run(() => void openHere())}>
+            <AppWindow /> Open this chat in a new window
+            <Shortcut keys={[modKey, "Shift", "O"]} className="ml-auto" />
+          </Command.Item>
+          <Command.Item className={itemCls} onSelect={run(() => ui.setView("projects"))}>
+            <LayoutDashboard /> All projects
+            <Shortcut keys={[modKey, "O"]} className="ml-auto" />
+          </Command.Item>
+          <Command.Item
+            value="what happened news finished overview all agents"
+            className={itemCls}
+            onSelect={run(() => ui.setView("news"))}
+          >
+            <Newspaper /> What happened in all projects
+            <Shortcut keys={[modKey, "H"]} className="ml-auto" />
+          </Command.Item>
+          <Command.Item
+            value="planned tasks schedule later night cron automatic"
+            className={itemCls}
+            onSelect={run(() => ui.setView("planned"))}
+          >
+            <CalendarClock /> Planned tasks
+          </Command.Item>
+          <Command.Item
+            value="plan a task schedule for later"
+            className={itemCls}
+            onSelect={run(() => planTask())}
+          >
+            <CalendarClock /> Plan a task for later
+          </Command.Item>
+          <Command.Item className={itemCls} onSelect={run(() => void addFolders())}>
+            <FolderPlus /> Add projects, one or many folders
+          </Command.Item>
+          <Command.Item
+            value="go on with a chat from the terminal claude code codex import resume continue"
+            className={itemCls}
+            onSelect={run(showTerminalChats)}
+          >
+            <SquareTerminal /> Go on with a chat from the terminal
           </Command.Item>
           <Command.Item className={itemCls} onSelect={run(() => ui.openMemories("all"))}>
             <Brain /> Memories

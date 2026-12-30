@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { cancelBeat, requestBeat } from '@/lib/calm';
+import { beatTime, cancelBeat, requestBeat } from '@/lib/calm';
 
 export interface SoftAuroraProps {
   speed?: number;
@@ -491,7 +491,7 @@ const SoftAurora = ({
 
     const wake = () => {
       if (raf || lost || !visible || !pageVisible) return;
-      last = performance.now();
+      last = beatTime();
       raf = requestBeat(frame);
     };
     wakeRef.current = () => {

@@ -1,8 +1,10 @@
-import { Copy, ExternalLink } from "lucide-react";
+import { AppWindow, Copy, ExternalLink } from "lucide-react";
 import type { ComponentProps } from "react";
 import { ContextActions } from "@/components/ui/actions";
 import { copy } from "@/lib/clipboard";
 import { isWebLink, openLink } from "@/lib/openLink";
+import { localAddress } from "@/lib/ownWidgets";
+import { followLink } from "../page/show";
 import { openFromChat } from "./FileLink";
 
 const UNFINISHED = "streamdown:incomplete-link";
@@ -19,11 +21,17 @@ const inFolder = (href: string) => {
 export function LinkText({ href, children }: ComponentProps<"a"> & { node?: unknown }) {
   if (!href || href === UNFINISHED || href.startsWith("#")) return <span>{children}</span>;
   const web = isWebLink(href);
-  const open = () => (web ? void openLink(href) : openFromChat(inFolder(href)));
+  const open = () => (web ? followLink(href) : openFromChat(inFolder(href)));
+  const here = web && !!localAddress(href);
   return (
     <ContextActions
       actions={() => [
-        { label: web ? "Open link" : "Open file", icon: ExternalLink, onSelect: open },
+        here && { label: "Show it here", icon: AppWindow, onSelect: open },
+        {
+          label: here ? "Open in your browser" : web ? "Open link" : "Open file",
+          icon: ExternalLink,
+          onSelect: here ? () => void openLink(href) : open,
+        },
         {
           label: web ? "Copy link" : "Copy path",
           icon: Copy,

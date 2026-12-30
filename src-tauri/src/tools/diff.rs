@@ -74,6 +74,30 @@ pub fn diff(old: &str, new: &str) -> DiffSummary {
     }
 }
 
+pub fn take_back(text: &str, at: usize, old: &[String], new: &[String]) -> Option<String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let from = at.checked_sub(1)?;
+    let there = lines.get(from..from + new.len())?;
+    let bare = |l: &str| l.trim_end_matches(['\n', '\r']).to_string();
+    if there.iter().zip(new).any(|(l, n)| bare(l) != *n) {
+        return None;
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let closed = |s: &str| s.is_empty() || s.ends_with('\n');
+    let mut out: String = lines[..from].concat();
+    let rest: String = lines[from + new.len()..].concat();
+    if !old.is_empty() && !closed(&out) {
+        out.push_str(end);
+    }
+    let last_open = rest.is_empty() && !closed(there.last().copied().unwrap_or(text));
+    out.push_str(&old.join(end));
+    if !old.is_empty() && !last_open {
+        out.push_str(end);
+    }
+    out.push_str(&rest);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

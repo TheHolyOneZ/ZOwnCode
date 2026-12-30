@@ -419,7 +419,9 @@ impl Server {
                 "textDocument": {
                     "synchronization": { "didSave": true },
                     "publishDiagnostics": { "versionSupport": true },
-                    "diagnostic": {}
+                    "diagnostic": {},
+                    "definition": { "linkSupport": true },
+                    "references": {}
                 },
                 "experimental": { "serverStatusNotification": true }
             }
@@ -559,6 +561,30 @@ impl Server {
         Ok(checks)
     }
 
+    async fn places(
+        &self,
+        path: &Path,
+        language: &str,
+        text: &str,
+        at: (u32, u32),
+        uses: bool,
+    ) -> AppResult<Vec<Spot>> {
+        let mut doc = self.doc.lock().await;
+        *held(&self.used) = Instant::now();
+        self.show(&mut doc, path, language, text).await?;
+        let mut ask = json!({
+            "textDocument": { "uri": uri(path) },
+            "position": { "line": at.0.saturating_sub(1), "character": at.1.saturating_sub(1) }
+        });
+        let method = if uses {
+            ask["context"] = json!({ "includeDeclaration": true });
+            "textDocument/references"
+        } else {
+            "textDocument/definition"
+        };
+        Ok(spots(&self.ask(method, ask, ANSWER).await?))
+    }
+
     async fn show(
         &self,
         doc: &mut Option<PathBuf>,
@@ -676,6 +702,38 @@ impl Server {
                 .await;
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    pub path: PathBuf,
+    pub line: u32,
+    pub column: u32,
+}
+
+fn spots(answer: &Value) -> Vec<Spot> {
+    let one = |v: &Value| {
+        let address = v["targetUri"].as_str().or(v["uri"].as_str())?;
+        let range = [&v["targetSelectionRange"], &v["targetRange"], &v["range"]]
+            .into_iter()
+            .find(|r| r.is_object())?;
+        let n = |k: &str| range["start"][k].as_u64().unwrap_or(0) as u32 + 1;
+        Some(Spot {
+            path: url::Url::parse(address).ok()?.to_file_path().ok()?,
+            line: n("line"),
+            column: n("character"),
+        })
+    };
+    let mut out: Vec<Spot> = Vec::new();
+    let list = answer
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(answer), Vec::as_slice);
+    for s in list.iter().filter_map(one) {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 fn errors(items: &[Value]) -> Vec<Problem> {
@@ -862,6 +920,39 @@ impl Manager {
             Err(e) => {
                 log::info!("no check for {}: {}", file.display(), e.message);
                 Checked::Unavailable
+            }
+        }
+    }
+
+    pub async fn places(
+        &self,
+        project: &Path,
+        file: &Path,
+        text: &str,
+        at: (u32, u32),
+        uses: bool,
+    ) -> Option<(&'static str, Vec<Spot>)> {
+        let (kind, language) = kind_of(file)?;
+        if text.len() > MAX_FILE {
+            return None;
+        }
+        let root = root_of(kind, project, file);
+        let mut ready = self.server(kind, &root, project)?;
+        if !*ready.borrow_and_update() {
+            tokio::time::timeout(WARM, ready.wait_for(|r| *r))
+                .await
+                .ok()?
+                .ok()?;
+        }
+        let server = match held(&self.slots).get(&(root, kind.id)) {
+            Some(Slot::Up(s)) => s.clone(),
+            _ => return None,
+        };
+        match server.places(file, language, text, at, uses).await {
+            Ok(list) => Some((kind.name, list)),
+            Err(e) => {
+                log::info!("no jump for {}: {}", file.display(), e.message);
+                None
             }
         }
     }

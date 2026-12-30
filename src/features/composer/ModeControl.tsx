@@ -11,6 +11,7 @@ import { Shortcut } from "@/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
+import { MODE_NAME, modesFor } from "@/lib/modes";
 import type {
   ArchitectConfig,
   ChatMode,
@@ -47,51 +48,33 @@ export function suggestPlanner(models: ModelInfo[], fallback: ModelRef): ModelRe
   return fallback;
 }
 
-export const MODES: ChatMode[] = ["agent", "plan", "ask", "architect", "native"];
-
-export const runsNative = (kind?: ProviderKind) => kind === "claude_code" || kind === "codex";
-
-export const modesFor = (kind?: ProviderKind) =>
-  MODES.filter((m) => m !== "native" || runsNative(kind));
-
-export const nextMode = (m: ChatMode, kind?: ProviderKind): ChatMode => {
-  const list = modesFor(kind);
-  return list[(list.indexOf(m) + 1) % list.length];
-};
-
 const LOOK: Record<
   ChatMode,
   {
     icon: LucideIcon;
-    label: string;
     hint: (builder: string, kind?: ProviderKind) => string;
   }
 > = {
   agent: {
     icon: Bot,
-    label: "Agent",
     hint: () => "Reads, edits and runs commands to get the task done.",
   },
   plan: {
     icon: MapIcon,
-    label: "Plan",
     hint: () =>
       "Looks through the code, asks about anything unclear, and proposes a plan. Nothing changes until you approve it.",
   },
   ask: {
     icon: MessageCircleQuestion,
-    label: "Ask",
     hint: () =>
       "Answers questions about your code. It can read, but never changes files or runs commands.",
   },
   architect: {
     icon: Compass,
-    label: "Architect",
     hint: (builder) => `A thinking model plans, you approve, then ${builder} builds it.`,
   },
   native: {
     icon: SquareTerminal,
-    label: "Native",
     hint: (_, kind) =>
       kind === "codex"
         ? "Runs Codex as installed, with its own tools and settings. It can't stop to ask here, so Ask first keeps it read-only."
@@ -111,11 +94,13 @@ export function ModeControl({
   mode,
   config,
   builder,
+  only,
   onChange,
 }: {
   mode: ChatMode;
   config?: ArchitectConfig;
   builder: ModelRef;
+  only?: ChatMode[];
   onChange: (patch: { mode?: ChatMode; architectConfig?: ArchitectConfig }) => void;
 }) {
   const models = useChats((s) => s.models);
@@ -137,11 +122,11 @@ export function ModeControl({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tip label={`${current.label} mode`} keys={["Shift", "Tab"]} side="top">
+      <Tip label={`${MODE_NAME[mode]} mode`} keys={["Shift", "Tab"]} side="top">
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label={`Mode: ${current.label}`}
+            aria-label={`Mode: ${MODE_NAME[mode]}`}
             className={cn(
               "flex h-7 shrink-0 items-center gap-1.5 rounded-ctl px-2 text-ui transition-colors data-[state=open]:bg-glass-2",
               mode === "agent"
@@ -150,47 +135,49 @@ export function ModeControl({
             )}
           >
             <Icon className="size-3.5" strokeWidth={1.8} />
-            {mode !== "agent" && <span className="hidden @[430px]:inline">{current.label}</span>}
+            {mode !== "agent" && <span className="hidden @[430px]:inline">{MODE_NAME[mode]}</span>}
           </button>
         </PopoverTrigger>
       </Tip>
       <PopoverContent side="top" align="start" className="w-[330px] p-1.5">
         <div role="radiogroup" aria-label="Mode" className="flex flex-col gap-px">
-          {modesFor(kind).map((m) => {
-            const l = LOOK[m];
-            const MIcon = l.icon;
-            const on = m === mode;
-            return (
-              // biome-ignore lint/a11y/useSemanticElements: rich rows styled as a radio list
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => {
-                  onChange({ mode: m });
-                  if (m !== "architect") setOpen(false);
-                }}
-                className={cn(
-                  "flex items-start gap-3 rounded-ctl px-2.5 py-2 text-left transition-colors",
-                  on ? "bg-glass-2" : "hover:bg-glass",
-                )}
-              >
-                <MIcon
-                  className={cn("mt-0.5 size-4 shrink-0", on ? "text-iris" : "text-fg-3")}
-                  strokeWidth={1.8}
-                />
-                <span className="min-w-0">
-                  <span className={cn("block text-ui", on ? "text-fg" : "text-fg-2")}>
-                    {l.label}
+          {modesFor(kind)
+            .filter((m) => !only || only.includes(m))
+            .map((m) => {
+              const l = LOOK[m];
+              const MIcon = l.icon;
+              const on = m === mode;
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: rich rows styled as a radio list
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => {
+                    onChange({ mode: m });
+                    if (m !== "architect") setOpen(false);
+                  }}
+                  className={cn(
+                    "flex items-start gap-3 rounded-ctl px-2.5 py-2 text-left transition-colors",
+                    on ? "bg-glass-2" : "hover:bg-glass",
+                  )}
+                >
+                  <MIcon
+                    className={cn("mt-0.5 size-4 shrink-0", on ? "text-iris" : "text-fg-3")}
+                    strokeWidth={1.8}
+                  />
+                  <span className="min-w-0">
+                    <span className={cn("block text-ui", on ? "text-fg" : "text-fg-2")}>
+                      {MODE_NAME[m]}
+                    </span>
+                    <span className="mt-0.5 block text-2xs leading-relaxed text-fg-3">
+                      {l.hint(builderLabel, kind)}
+                    </span>
                   </span>
-                  <span className="mt-0.5 block text-2xs leading-relaxed text-fg-3">
-                    {l.hint(builderLabel, kind)}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
         </div>
         {mode === "architect" && (
           <div className="mx-1.5 mt-1.5 flex flex-col gap-2 border-t border-line px-1.5 pt-3 pb-1.5">

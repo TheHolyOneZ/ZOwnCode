@@ -20,7 +20,7 @@ import type { TerminalInfo } from "@/lib/types";
 import { useTerminalLook } from "@/stores/terminalLook";
 import { mayFocus } from "@/stores/terminals";
 import { useTheme } from "@/stores/ui";
-import { requestInsert } from "../composer/Mentions";
+import { requestInsert } from "../composer/insert";
 import { coloursOf, matchesOf, schemeOf } from "./colours";
 import { FindBox } from "./FindBox";
 import { fontList, fontsReady, type Session, screenOf, showTerminal } from "./session";

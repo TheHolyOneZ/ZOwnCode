@@ -2,7 +2,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
-import { inTauri } from "@/lib/platform";
+import { inTauri, isMac } from "@/lib/platform";
+
+export const Controls = () => (isMac ? null : <WindowControls />);
 
 export function WindowControls() {
   const [maximized, setMaximized] = useState(false);

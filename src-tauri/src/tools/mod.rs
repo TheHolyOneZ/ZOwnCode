@@ -7,6 +7,7 @@ pub mod index;
 pub mod memory;
 pub mod outside;
 pub mod patch;
+pub mod safebox;
 pub mod search;
 pub mod shell;
 pub mod skill;
